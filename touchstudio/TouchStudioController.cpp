@@ -1,0 +1,1578 @@
+/*
+ * SPDX-FileCopyrightText: 2026 Krita Mobile Touch Studio Contributors
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+
+#include "TouchStudioController.h"
+
+#include <cmath>
+#include <QAction>
+#include <QFileInfo>
+#include <QImage>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QScreen>
+#include <QTimer>
+#include <QUrl>
+#include <QVariantMap>
+#include <KConfigGroup>
+#include <KSharedConfig>
+#include <kactioncollection.h>
+
+#include <KoCanvasController.h>
+#include <KoCanvasResourceProvider.h>
+#include <KoColorModelStandardIds.h>
+#include <KoColorSpaceRegistry.h>
+#include <KoStore.h>
+#include <KoToolManager.h>
+
+#include <KisDocument.h>
+#include <KisMainWindow.h>
+#include <KisPart.h>
+#include <KisResourceModel.h>
+#include <KisResourceTypes.h>
+#include <KisTag.h>
+#include <KisTagFilterResourceProxyModel.h>
+#include <KisTagModel.h>
+#include <KisViewManager.h>
+
+#include <kis_action.h>
+#include <kis_action_manager.h>
+#include <kis_canvas_resource_provider.h>
+#include <kis_config.h>
+#include <kis_group_layer.h>
+#include <kis_image.h>
+#include <kis_image_animation_interface.h>
+#include <kis_keyframe_channel.h>
+#include <kis_layer.h>
+#include <kis_layer_manager.h>
+#include <kis_mask.h>
+#include <kis_node.h>
+#include <kis_node_manager.h>
+#include <kis_paint_layer.h>
+#include <kis_paintop_preset.h>
+
+namespace {
+constexpr qreal kMinBrushPx = 1.0;
+constexpr qreal kMaxBrushPx = 1000.0;
+}
+
+TouchStudioController::TouchStudioController(KisViewManager *viewManager, QObject *parent)
+    : QObject(parent)
+    , m_viewManager(viewManager)
+{
+    loadConfig();
+
+    // Starter recent colors
+    const QList<QColor> defaults = {
+        QColor("#141418"), QColor("#FFFFFF"), QColor("#8A8A96"), QColor("#E53935"),
+        QColor("#FB8C00"), QColor("#FDD835"), QColor("#43A047"), QColor("#1E88E5"),
+        QColor("#8E24AA"), QColor("#D81B60"), QColor("#00ACC1"), QColor("#6D4C41")
+    };
+    for (const QColor &c : defaults) {
+        m_recentColors.append(c);
+    }
+
+    if (auto *rp = resourceProvider()) {
+        connect(rp, &KisCanvasResourceProvider::sigFGColorChanged,
+                this, &TouchStudioController::slotFGColorChanged);
+        connect(rp, &KisCanvasResourceProvider::sigOpacityChanged,
+                this, &TouchStudioController::slotOpacityChanged);
+        connect(rp, &KisCanvasResourceProvider::sigNodeChanged,
+                this, [this](const KisNodeSP) {
+                    refreshLayers();
+                    reconnectAnimationSignals();
+                    Q_EMIT animationStateChanged();
+                });
+        connect(rp, &KisCanvasResourceProvider::sigPaintOpPresetChanged,
+                this, [this](const KisPaintOpPresetSP preset) {
+                    m_currentPresetName = preset ? preset->name() : QString();
+                    if (preset) {
+                        if (m_activeTool == QStringLiteral("smudge")) {
+                            m_lastSmudgePreset = preset;
+                        } else if (m_activeTool == QStringLiteral("eraser")) {
+                            m_lastEraserPreset = preset;
+                        } else {
+                            m_lastBrushPreset = preset;
+                        }
+                    }
+                    Q_EMIT currentPresetNameChanged();
+                    Q_EMIT brushSizeChanged();
+                    Q_EMIT brushOpacityChanged();
+                    Q_EMIT brushFlowChanged();
+                });
+        if (auto *koRp = rp->resourceManager()) {
+            connect(koRp, &KoCanvasResourceProvider::canvasResourceChanged,
+                    this, &TouchStudioController::slotResourceChanged);
+        }
+    }
+
+    connect(KoToolManager::instance(), &KoToolManager::changedTool,
+            this, &TouchStudioController::slotActiveToolChanged);
+
+    m_tagModel = new KisTagModel(ResourceType::PaintOpPresets, this);
+    m_presetModel = new KisTagFilterResourceProxyModel(ResourceType::PaintOpPresets, this);
+
+    if (m_touchStudioEnabled) {
+        applyTabletInputDefaults();
+    }
+
+    refreshRecentDocuments();
+    refreshBrushTags();
+    refreshBrushPresets();
+    syncFromResourceProvider();
+}
+
+KisCanvasResourceProvider *TouchStudioController::resourceProvider() const
+{
+    return m_viewManager ? m_viewManager->canvasResourceProvider() : nullptr;
+}
+
+void TouchStudioController::loadConfig()
+{
+    KConfigGroup cfg = KSharedConfig::openConfig()->group(QStringLiteral("TouchStudio"));
+#ifdef Q_OS_ANDROID
+    const bool defaultEnabled = true;
+#else
+    const bool defaultEnabled = false;
+#endif
+    m_touchStudioEnabled = cfg.readEntry(QStringLiteral("Enabled"), defaultEnabled);
+    m_leftHanded = cfg.readEntry(QStringLiteral("LeftHanded"), false);
+    m_sideBarOffsetX = cfg.readEntry(QStringLiteral("SideBarOffsetX"), 0);
+    m_sideBarOffsetY = cfg.readEntry(QStringLiteral("SideBarOffsetY"), 0);
+    m_topBarOffsetY = cfg.readEntry(QStringLiteral("TopBarOffsetY"), 0);
+    m_favoriteBrushes = cfg.readEntry(QStringLiteral("FavoriteBrushes"), QStringList());
+
+    // Load custom palettes (JSON array of { name, colors: ["#RRGGBB", ...] })
+    m_customPalettes.clear();
+    const QString palJson = cfg.readEntry(QStringLiteral("CustomPalettes"), QString());
+    if (!palJson.isEmpty()) {
+        const QJsonDocument doc = QJsonDocument::fromJson(palJson.toUtf8());
+        if (doc.isArray()) {
+            const QJsonArray arr = doc.array();
+            for (const QJsonValue &val : arr) {
+                const QJsonObject obj = val.toObject();
+                QVariantMap pal;
+                pal.insert(QStringLiteral("name"), obj.value(QStringLiteral("name")).toString());
+                QVariantList cols;
+                const QJsonArray cArr = obj.value(QStringLiteral("colors")).toArray();
+                for (const QJsonValue &cv : cArr) {
+                    cols.append(cv.toString());
+                }
+                pal.insert(QStringLiteral("colors"), cols);
+                m_customPalettes.append(pal);
+            }
+        }
+    }
+    if (m_customPalettes.isEmpty()) {
+        QVariantMap starter;
+        starter.insert(QStringLiteral("name"), QStringLiteral("My Palette"));
+        starter.insert(QStringLiteral("colors"), QVariantList{
+            QStringLiteral("#141418"), QStringLiteral("#FFFFFF"),
+            QStringLiteral("#E53935"), QStringLiteral("#FB8C00"),
+            QStringLiteral("#FDD835"), QStringLiteral("#43A047"),
+            QStringLiteral("#1E88E5"), QStringLiteral("#8E24AA")
+        });
+        m_customPalettes.append(starter);
+    }
+    m_activePaletteIndex = qBound(0, cfg.readEntry(QStringLiteral("ActivePaletteIndex"), 0), m_customPalettes.size() - 1);
+
+    KisConfig kcfg(true);
+    m_fingerPainting = !kcfg.disableTouchOnCanvas();
+}
+
+void TouchStudioController::saveConfig() const
+{
+    KConfigGroup cfg = KSharedConfig::openConfig()->group(QStringLiteral("TouchStudio"));
+    cfg.writeEntry(QStringLiteral("Enabled"), m_touchStudioEnabled);
+    cfg.writeEntry(QStringLiteral("LeftHanded"), m_leftHanded);
+    cfg.writeEntry(QStringLiteral("SideBarOffsetX"), m_sideBarOffsetX);
+    cfg.writeEntry(QStringLiteral("SideBarOffsetY"), m_sideBarOffsetY);
+    cfg.writeEntry(QStringLiteral("TopBarOffsetY"), m_topBarOffsetY);
+    cfg.writeEntry(QStringLiteral("FavoriteBrushes"), m_favoriteBrushes);
+    cfg.writeEntry(QStringLiteral("ActivePaletteIndex"), m_activePaletteIndex);
+
+    QJsonArray arr;
+    for (const QVariant &v : m_customPalettes) {
+        const QVariantMap pal = v.toMap();
+        QJsonObject obj;
+        obj.insert(QStringLiteral("name"), pal.value(QStringLiteral("name")).toString());
+        QJsonArray cArr;
+        for (const QVariant &cv : pal.value(QStringLiteral("colors")).toList()) {
+            cArr.append(cv.toString());
+        }
+        obj.insert(QStringLiteral("colors"), cArr);
+        arr.append(obj);
+    }
+    cfg.writeEntry(QStringLiteral("CustomPalettes"), QString::fromUtf8(QJsonDocument(arr).toJson(QJsonDocument::Compact)));
+    cfg.sync();
+}
+
+void TouchStudioController::applyTabletInputDefaults()
+{
+#ifdef Q_OS_ANDROID
+    KisConfig cfg(false);
+    cfg.writeEntry(QStringLiteral("disableTouchOnCanvas"), !m_fingerPainting);
+#endif
+}
+
+void TouchStudioController::setFingerPainting(bool enabled)
+{
+    if (m_fingerPainting == enabled) {
+        return;
+    }
+    m_fingerPainting = enabled;
+    KisConfig cfg(false);
+    cfg.writeEntry(QStringLiteral("disableTouchOnCanvas"), !m_fingerPainting);
+    Q_EMIT fingerPaintingChanged(m_fingerPainting);
+}
+
+void TouchStudioController::reconnectAnimationSignals()
+{
+    disconnect(m_animTimeConn);
+    disconnect(m_animAddConn);
+    disconnect(m_animRemConn);
+
+    if (!m_viewManager || !m_viewManager->image()) {
+        return;
+    }
+    if (auto *anim = m_viewManager->image()->animationInterface()) {
+        m_animTimeConn = connect(anim, &KisImageAnimationInterface::sigUiTimeChanged,
+                                 this, [this](int) { Q_EMIT animationStateChanged(); });
+    }
+    if (KisNodeSP node = m_viewManager->activeNode()) {
+        if (KisKeyframeChannel *ch = node->getKeyframeChannel(KisKeyframeChannel::Raster.id())) {
+            m_animAddConn = connect(ch, &KisKeyframeChannel::sigAnyKeyframeChange,
+                                    this, [this]() { Q_EMIT animationStateChanged(); });
+        }
+    }
+}
+
+KisPaintOpPresetSP TouchStudioController::findDefaultSmudgePreset() const
+{
+    if (!m_presetModel) {
+        return nullptr;
+    }
+    const int count = m_presetModel->rowCount();
+    const QStringList needles = { QStringLiteral("smudge"), QStringLiteral("blender"), QStringLiteral("blur") };
+    for (const QString &needle : needles) {
+        for (int i = 0; i < count; ++i) {
+            const QString name = m_presetModel->index(i, KisAbstractResourceModel::Name)
+                                     .data(Qt::DisplayRole).toString();
+            if (name.contains(needle, Qt::CaseInsensitive)) {
+                KoResourceSP res = m_presetModel->resourceForIndex(m_presetModel->index(i, 0));
+                if (KisPaintOpPresetSP preset = res.dynamicCast<KisPaintOpPreset>()) {
+                    return preset;
+                }
+            }
+        }
+    }
+    return nullptr;
+}
+
+void TouchStudioController::setTouchStudioEnabled(bool enabled)
+{
+    if (m_touchStudioEnabled == enabled) {
+        return;
+    }
+    m_touchStudioEnabled = enabled;
+    closePopover();
+    if (enabled) {
+        applyTabletInputDefaults();
+    }
+    saveConfig();
+    Q_EMIT touchStudioEnabledChanged(enabled);
+}
+
+void TouchStudioController::setHudVisible(bool visible)
+{
+    if (m_hudVisible == visible) {
+        return;
+    }
+    m_hudVisible = visible;
+    if (!visible) {
+        closePopover();
+    }
+    Q_EMIT hudVisibleChanged(visible);
+}
+
+void TouchStudioController::setLeftHanded(bool left)
+{
+    if (m_leftHanded == left) {
+        return;
+    }
+    m_leftHanded = left;
+    saveConfig();
+    Q_EMIT leftHandedChanged(left);
+}
+
+void TouchStudioController::setAnimationAssistVisible(bool visible)
+{
+    if (m_animationAssistVisible == visible) {
+        return;
+    }
+    m_animationAssistVisible = visible;
+    if (visible) {
+        refreshAnimationState();
+    }
+    Q_EMIT animationAssistVisibleChanged(visible);
+}
+
+int TouchStudioController::animCurrentFrame() const
+{
+    if (m_viewManager && m_viewManager->image() && m_viewManager->image()->animationInterface()) {
+        return m_viewManager->image()->animationInterface()->currentTime();
+    }
+    return 0;
+}
+
+int TouchStudioController::animFps() const
+{
+    if (m_viewManager && m_viewManager->image() && m_viewManager->image()->animationInterface()) {
+        return qMax(1, m_viewManager->image()->animationInterface()->framerate());
+    }
+    return 24;
+}
+
+void TouchStudioController::setAnimFps(int fps)
+{
+    if (m_viewManager && m_viewManager->image() && m_viewManager->image()->animationInterface()) {
+        m_viewManager->image()->animationInterface()->setFramerate(qBound(1, fps, 60));
+        Q_EMIT animationStateChanged();
+    }
+}
+
+bool TouchStudioController::animOnionSkin() const
+{
+    if (m_viewManager && m_viewManager->actionManager()) {
+        if (QAction *act = m_viewManager->actionManager()->actionByName(QStringLiteral("toggle_onion_skin"))) {
+            return act->isChecked();
+        }
+    }
+    return false;
+}
+
+void TouchStudioController::setActivePopover(const QString &popover)
+{
+    if (m_activePopover == popover) {
+        return;
+    }
+    m_activePopover = popover;
+    if (popover == QStringLiteral("layers")) {
+        refreshLayers();
+    } else if (popover == QStringLiteral("brushes")) {
+        refreshBrushTags();
+        refreshBrushPresets();
+    }
+    Q_EMIT activePopoverChanged(m_activePopover);
+}
+
+void TouchStudioController::togglePopover(const QString &popover)
+{
+    setActivePopover(m_activePopover == popover ? QString() : popover);
+}
+
+void TouchStudioController::setWrenchOpen(bool open)
+{
+    setActivePopover(open ? QStringLiteral("wrench") : QString());
+}
+
+void TouchStudioController::closePopover()
+{
+    setActivePopover(QString());
+}
+
+qreal TouchStudioController::brushSize() const
+{
+    if (auto *rp = resourceProvider()) {
+        return qBound(kMinBrushPx, rp->size(), kMaxBrushPx);
+    }
+    return 20.0;
+}
+
+void TouchStudioController::setBrushSize(qreal px)
+{
+    if (auto *rp = resourceProvider()) {
+        rp->setSize(qBound(kMinBrushPx, px, kMaxBrushPx));
+        Q_EMIT brushSizeChanged();
+    }
+}
+
+qreal TouchStudioController::brushSizeNorm() const
+{
+    return std::log(brushSize() / kMinBrushPx) / std::log(kMaxBrushPx / kMinBrushPx);
+}
+
+void TouchStudioController::setBrushSizeNorm(qreal norm)
+{
+    const qreal clamped = qBound(0.0, norm, 1.0);
+    setBrushSize(kMinBrushPx * std::pow(kMaxBrushPx / kMinBrushPx, clamped));
+}
+
+qreal TouchStudioController::brushOpacity() const
+{
+    if (auto *rp = resourceProvider()) {
+        return qBound(0.0, rp->opacity(), 1.0);
+    }
+    return 1.0;
+}
+
+void TouchStudioController::setBrushOpacity(qreal opacity)
+{
+    if (auto *rp = resourceProvider()) {
+        rp->setOpacity(qBound(0.0, opacity, 1.0));
+        Q_EMIT brushOpacityChanged();
+    }
+}
+
+qreal TouchStudioController::brushFlow() const
+{
+    if (auto *rp = resourceProvider()) {
+        return qBound(0.0, rp->flow(), 1.0);
+    }
+    return 1.0;
+}
+
+void TouchStudioController::setBrushFlow(qreal flow)
+{
+    if (auto *rp = resourceProvider()) {
+        rp->setFlow(qBound(0.0, flow, 1.0));
+        Q_EMIT brushFlowChanged();
+    }
+}
+
+QColor TouchStudioController::foregroundColor() const
+{
+    if (auto *rp = resourceProvider()) {
+        return rp->fgColor().toQColor();
+    }
+    return Qt::black;
+}
+
+void TouchStudioController::setForegroundColor(const QColor &color)
+{
+    if (!color.isValid()) {
+        return;
+    }
+    if (auto *rp = resourceProvider()) {
+        const KoColorSpace *cs = KoColorSpaceRegistry::instance()->rgb8();
+        rp->setFGColor(KoColor(color, cs));
+        pushRecentColor(color);
+        Q_EMIT foregroundColorChanged();
+    }
+}
+
+void TouchStudioController::pushRecentColor(const QColor &color)
+{
+    if (!color.isValid()) {
+        return;
+    }
+    for (int i = 0; i < m_recentColors.size(); ++i) {
+        if (m_recentColors[i].value<QColor>() == color) {
+            m_recentColors.removeAt(i);
+            break;
+        }
+    }
+    m_recentColors.prepend(color);
+    while (m_recentColors.size() > 16) {
+        m_recentColors.removeLast();
+    }
+    Q_EMIT recentColorsChanged();
+}
+
+bool TouchStudioController::eraserMode() const
+{
+    if (auto *rp = resourceProvider()) {
+        return rp->eraserMode();
+    }
+    return false;
+}
+
+void TouchStudioController::selectBrush()
+{
+    if (m_activeTool == QStringLiteral("brush")) {
+        toggleBrushPanel();
+        return;
+    }
+    closePopover();
+    if (auto *rp = resourceProvider()) {
+        rp->setEraserMode(false);
+        if (m_lastBrushPreset) {
+            rp->setPaintOpPreset(m_lastBrushPreset);
+        }
+    }
+    KoToolManager::instance()->switchToolRequested(QStringLiteral("KritaShape/KisToolBrush"));
+    m_activeTool = QStringLiteral("brush");
+    Q_EMIT activeToolChanged();
+}
+
+void TouchStudioController::selectSmudge()
+{
+    if (m_activeTool == QStringLiteral("smudge")) {
+        toggleBrushPanel();
+        return;
+    }
+    closePopover();
+    if (auto *rp = resourceProvider()) {
+        rp->setEraserMode(false);
+        if (!m_lastSmudgePreset) {
+            m_lastSmudgePreset = findDefaultSmudgePreset();
+        }
+        if (m_lastSmudgePreset) {
+            rp->setPaintOpPreset(m_lastSmudgePreset);
+        }
+    }
+    KoToolManager::instance()->switchToolRequested(QStringLiteral("KritaShape/KisToolBrush"));
+    m_activeTool = QStringLiteral("smudge");
+    Q_EMIT activeToolChanged();
+}
+
+void TouchStudioController::selectEraser()
+{
+    if (m_activeTool == QStringLiteral("eraser")) {
+        toggleBrushPanel();
+        return;
+    }
+    closePopover();
+    KoToolManager::instance()->switchToolRequested(QStringLiteral("KritaShape/KisToolBrush"));
+    if (auto *rp = resourceProvider()) {
+        rp->setEraserMode(true);
+        if (m_lastEraserPreset) {
+            rp->setPaintOpPreset(m_lastEraserPreset);
+        }
+    }
+    m_activeTool = QStringLiteral("eraser");
+    Q_EMIT activeToolChanged();
+}
+
+void TouchStudioController::selectEyedropper()
+{
+    closePopover();
+    KoToolManager::instance()->switchToolRequested(QStringLiteral("KritaSelected/KisToolColorSampler"));
+    m_activeTool = QStringLiteral("eyedropper");
+    Q_EMIT activeToolChanged();
+}
+
+void TouchStudioController::selectFillTool()
+{
+    closePopover();
+    KoToolManager::instance()->switchToolRequested(QStringLiteral("KritaFill/KisToolFill"));
+    m_activeTool = QStringLiteral("fill");
+    Q_EMIT activeToolChanged();
+}
+
+void TouchStudioController::selectSelectionTool()
+{
+    closePopover();
+    KoToolManager::instance()->switchToolRequested(QStringLiteral("KisToolSelectOutline"));
+    m_activeTool = QStringLiteral("selection");
+    Q_EMIT activeToolChanged();
+}
+
+void TouchStudioController::selectSelectionMode(const QString &toolId)
+{
+    if (toolId.isEmpty()) {
+        return;
+    }
+    m_activeSelectionToolId = toolId;
+    KoToolManager::instance()->switchToolRequested(toolId);
+    m_activeTool = QStringLiteral("selection");
+    Q_EMIT activeToolChanged();
+}
+
+void TouchStudioController::selectTransformTool()
+{
+    closePopover();
+    KoToolManager::instance()->switchToolRequested(QStringLiteral("KisToolTransform"));
+    m_activeTool = QStringLiteral("transform");
+    Q_EMIT activeToolChanged();
+}
+
+void TouchStudioController::selectCropTool()
+{
+    closePopover();
+    KoToolManager::instance()->switchToolRequested(QStringLiteral("KisToolCrop"));
+    m_activeTool = QStringLiteral("crop");
+    Q_EMIT activeToolChanged();
+}
+
+void TouchStudioController::selectReferenceTool()
+{
+    closePopover();
+    KoToolManager::instance()->switchToolRequested(QStringLiteral("ToolReferenceImages"));
+    m_activeTool = QStringLiteral("reference");
+    Q_EMIT activeToolChanged();
+}
+
+void TouchStudioController::selectTextTool()
+{
+    closePopover();
+    KoToolManager::instance()->switchToolRequested(QStringLiteral("SvgTextTool"));
+    m_activeTool = QStringLiteral("text");
+    Q_EMIT activeToolChanged();
+}
+
+void TouchStudioController::triggerAction(const QString &actionName)
+{
+    closePopover();
+    triggerKritaAction(actionName);
+}
+
+void TouchStudioController::triggerUndo() { triggerKritaAction(QStringLiteral("edit_undo")); }
+void TouchStudioController::triggerRedo() { triggerKritaAction(QStringLiteral("edit_redo")); }
+void TouchStudioController::triggerSave() { closePopover(); triggerKritaAction(QStringLiteral("file_save")); }
+void TouchStudioController::triggerExport() { closePopover(); triggerKritaAction(QStringLiteral("file_export_file")); }
+void TouchStudioController::triggerClearLayer() { closePopover(); triggerKritaAction(QStringLiteral("clear")); }
+void TouchStudioController::triggerFlipCanvas() { closePopover(); triggerKritaAction(QStringLiteral("mirror_canvas")); }
+void TouchStudioController::triggerResetView() { closePopover(); triggerKritaAction(QStringLiteral("reset_display")); }
+void TouchStudioController::triggerGallery() { closePopover(); triggerKritaAction(QStringLiteral("file_close")); }
+
+void TouchStudioController::toggleLayersPanel() { togglePopover(QStringLiteral("layers")); }
+void TouchStudioController::toggleBrushPanel() { togglePopover(QStringLiteral("brushes")); }
+void TouchStudioController::toggleColorPanel() { togglePopover(QStringLiteral("color")); }
+void TouchStudioController::toggleAdjustmentsPanel() { togglePopover(QStringLiteral("adjustments")); }
+void TouchStudioController::toggleToolsPanel() { togglePopover(QStringLiteral("tools")); }
+void TouchStudioController::toggleSizePopover() { togglePopover(QStringLiteral("size")); }
+void TouchStudioController::toggleOpacityPopover() { togglePopover(QStringLiteral("opacity")); }
+void TouchStudioController::toggleRadialMenu() { togglePopover(QStringLiteral("radial")); }
+
+void TouchStudioController::setToolOptionsVisible(bool visible)
+{
+    if (m_toolOptionsVisible == visible) {
+        return;
+    }
+    m_toolOptionsVisible = visible;
+    if (visible) {
+        closePopover();
+    }
+    Q_EMIT toolOptionsVisibleChanged(visible);
+}
+
+void TouchStudioController::toggleToolOptions()
+{
+    setToolOptionsVisible(!m_toolOptionsVisible);
+}
+
+void TouchStudioController::setBrushSmoothing(const QString &mode)
+{
+    if (mode.isEmpty()) {
+        return;
+    }
+    QString actionId;
+    if (mode == QStringLiteral("none")) {
+        actionId = QStringLiteral("set_no_brush_smoothing");
+    } else if (mode == QStringLiteral("basic")) {
+        actionId = QStringLiteral("set_simple_brush_smoothing");
+    } else if (mode == QStringLiteral("weighted")) {
+        actionId = QStringLiteral("set_weighted_brush_smoothing");
+    } else if (mode == QStringLiteral("stabilizer")) {
+        actionId = QStringLiteral("set_stabilizer_brush_smoothing");
+    } else {
+        return;
+    }
+    m_brushSmoothing = mode;
+    triggerKritaAction(actionId);
+    Q_EMIT brushSmoothingChanged();
+}
+
+void TouchStudioController::openBrushEditor()
+{
+    closePopover();
+    triggerKritaAction(QStringLiteral("show_brush_editor"));
+}
+
+bool TouchStudioController::recordingTimeLapse() const
+{
+    if (QAction *a = findKritaAction(QStringLiteral("recorder_record_toggle"))) {
+        return a->isChecked();
+    }
+    return false;
+}
+
+void TouchStudioController::toggleTimeLapseRecording()
+{
+    triggerKritaAction(QStringLiteral("recorder_record_toggle"));
+    Q_EMIT recordingStateChanged();
+}
+
+void TouchStudioController::exportTimeLapse()
+{
+    closePopover();
+    triggerKritaAction(QStringLiteral("recorder_export"));
+}
+
+void TouchStudioController::selectTransformMode(const QString &actionName)
+{
+    if (m_activeTool != QStringLiteral("transform")) {
+        selectTransformTool();
+    }
+    triggerKritaAction(actionName);
+}
+
+bool TouchStudioController::mirrorHorizontal() const
+{
+    if (m_viewManager && m_viewManager->actionManager()) {
+        if (QAction *a = m_viewManager->actionManager()->actionByName(QStringLiteral("hmirror_action"))) {
+            return a->isChecked();
+        }
+    }
+    return false;
+}
+
+bool TouchStudioController::mirrorVertical() const
+{
+    if (m_viewManager && m_viewManager->actionManager()) {
+        if (QAction *a = m_viewManager->actionManager()->actionByName(QStringLiteral("vmirror_action"))) {
+            return a->isChecked();
+        }
+    }
+    return false;
+}
+
+bool TouchStudioController::wrapAroundMode() const
+{
+    if (m_viewManager && m_viewManager->actionManager()) {
+        if (QAction *a = m_viewManager->actionManager()->actionByName(QStringLiteral("wrap_around_mode"))) {
+            return a->isChecked();
+        }
+    }
+    return false;
+}
+
+void TouchStudioController::toggleMirrorHorizontal()
+{
+    triggerKritaAction(QStringLiteral("hmirror_action"));
+    Q_EMIT symmetryStateChanged();
+}
+
+void TouchStudioController::toggleMirrorVertical()
+{
+    triggerKritaAction(QStringLiteral("vmirror_action"));
+    Q_EMIT symmetryStateChanged();
+}
+
+void TouchStudioController::toggleWrapAroundMode()
+{
+    triggerKritaAction(QStringLiteral("wrap_around_mode"));
+    Q_EMIT symmetryStateChanged();
+}
+
+void TouchStudioController::selectMultibrushTool()
+{
+    closePopover();
+    KoToolManager::instance()->switchToolRequested(QStringLiteral("KritaShape/KisToolMultiBrush"));
+    m_activeTool = QStringLiteral("multibrush");
+    Q_EMIT activeToolChanged();
+}
+
+void TouchStudioController::selectAssistantTool()
+{
+    closePopover();
+    KoToolManager::instance()->switchToolRequested(QStringLiteral("KisAssistantTool"));
+    m_activeTool = QStringLiteral("assistant");
+    Q_EMIT activeToolChanged();
+}
+
+void TouchStudioController::toggleFavoriteBrush(const QString &presetName)
+{
+    if (presetName.isEmpty()) {
+        return;
+    }
+    if (m_favoriteBrushes.contains(presetName)) {
+        m_favoriteBrushes.removeAll(presetName);
+    } else {
+        m_favoriteBrushes.append(presetName);
+    }
+    saveConfig();
+    refreshBrushPresets();
+}
+
+void TouchStudioController::setActivePaletteIndex(int idx)
+{
+    const int clamped = qBound(0, idx, qMax(0, m_customPalettes.size() - 1));
+    if (m_activePaletteIndex == clamped) {
+        return;
+    }
+    m_activePaletteIndex = clamped;
+    saveConfig();
+    Q_EMIT customPalettesChanged();
+}
+
+void TouchStudioController::createCustomPalette(const QString &name)
+{
+    const QString trimmed = name.trimmed().isEmpty()
+                                ? QStringLiteral("Palette %1").arg(m_customPalettes.size() + 1)
+                                : name.trimmed();
+    QVariantMap pal;
+    pal.insert(QStringLiteral("name"), trimmed);
+    pal.insert(QStringLiteral("colors"), QVariantList{ foregroundColor().name(QColor::HexRgb).toUpper() });
+    m_customPalettes.append(pal);
+    m_activePaletteIndex = m_customPalettes.size() - 1;
+    saveConfig();
+    Q_EMIT customPalettesChanged();
+}
+
+void TouchStudioController::deleteActiveCustomPalette()
+{
+    if (m_customPalettes.size() <= 1 || m_activePaletteIndex < 0 || m_activePaletteIndex >= m_customPalettes.size()) {
+        return;
+    }
+    m_customPalettes.removeAt(m_activePaletteIndex);
+    m_activePaletteIndex = qBound(0, m_activePaletteIndex, m_customPalettes.size() - 1);
+    saveConfig();
+    Q_EMIT customPalettesChanged();
+}
+
+void TouchStudioController::addCurrentColorToPalette()
+{
+    if (m_activePaletteIndex < 0 || m_activePaletteIndex >= m_customPalettes.size()) {
+        return;
+    }
+    QVariantMap pal = m_customPalettes[m_activePaletteIndex].toMap();
+    QVariantList cols = pal.value(QStringLiteral("colors")).toList();
+    const QString hex = foregroundColor().name(QColor::HexRgb).toUpper();
+    if (!cols.contains(hex)) {
+        cols.append(hex);
+        pal.insert(QStringLiteral("colors"), cols);
+        m_customPalettes[m_activePaletteIndex] = pal;
+        saveConfig();
+        Q_EMIT customPalettesChanged();
+    }
+}
+
+void TouchStudioController::removeColorFromPalette(int colorIndex)
+{
+    if (m_activePaletteIndex < 0 || m_activePaletteIndex >= m_customPalettes.size()) {
+        return;
+    }
+    QVariantMap pal = m_customPalettes[m_activePaletteIndex].toMap();
+    QVariantList cols = pal.value(QStringLiteral("colors")).toList();
+    if (colorIndex >= 0 && colorIndex < cols.size()) {
+        cols.removeAt(colorIndex);
+        pal.insert(QStringLiteral("colors"), cols);
+        m_customPalettes[m_activePaletteIndex] = pal;
+        saveConfig();
+        Q_EMIT customPalettesChanged();
+    }
+}
+
+void TouchStudioController::moveSideBar(int dx, int dy)
+{
+    m_sideBarOffsetX += dx;
+    m_sideBarOffsetY += dy;
+    saveConfig();
+    Q_EMIT toolbarLayoutChanged();
+}
+
+void TouchStudioController::moveTopBar(int dy)
+{
+    m_topBarOffsetY += dy;
+    saveConfig();
+    Q_EMIT toolbarLayoutChanged();
+}
+
+void TouchStudioController::resetToolbarLayout()
+{
+    m_sideBarOffsetX = 0;
+    m_sideBarOffsetY = 0;
+    m_topBarOffsetY = 0;
+    saveConfig();
+    Q_EMIT toolbarLayoutChanged();
+}
+
+QVariantList TouchStudioController::animKeyframes() const
+{
+    QVariantList frames;
+    if (m_viewManager && m_viewManager->activeNode()) {
+        if (KisKeyframeChannel *ch = m_viewManager->activeNode()->getKeyframeChannel(KisKeyframeChannel::Raster.id())) {
+            const QSet<int> times = ch->allKeyframeTimes();
+            for (int t : times) {
+                frames.append(t);
+            }
+        }
+    }
+    return frames;
+}
+
+void TouchStudioController::toggleAnimationPlayback()
+{
+    triggerKritaAction(QStringLiteral("toggle_playback"));
+    QTimer::singleShot(120, this, &TouchStudioController::refreshAnimationState);
+}
+
+void TouchStudioController::animPrevFrame()
+{
+    triggerKritaAction(QStringLiteral("previous_frame"));
+    QTimer::singleShot(120, this, &TouchStudioController::refreshAnimationState);
+}
+
+void TouchStudioController::animNextFrame()
+{
+    triggerKritaAction(QStringLiteral("next_frame"));
+    QTimer::singleShot(120, this, &TouchStudioController::refreshAnimationState);
+}
+
+void TouchStudioController::animAddBlankFrame()
+{
+    triggerKritaAction(QStringLiteral("add_blank_frame"));
+    QTimer::singleShot(150, this, [this]() {
+        reconnectAnimationSignals();
+        refreshAnimationState();
+    });
+}
+
+void TouchStudioController::animDuplicateFrame()
+{
+    triggerKritaAction(QStringLiteral("add_duplicate_frame"));
+    QTimer::singleShot(150, this, [this]() {
+        reconnectAnimationSignals();
+        refreshAnimationState();
+    });
+}
+
+void TouchStudioController::animDeleteFrame()
+{
+    triggerKritaAction(QStringLiteral("remove_frames"));
+    QTimer::singleShot(150, this, &TouchStudioController::refreshAnimationState);
+}
+
+void TouchStudioController::animToggleOnionSkin()
+{
+    triggerKritaAction(QStringLiteral("toggle_onion_skin"));
+    QTimer::singleShot(100, this, &TouchStudioController::refreshAnimationState);
+}
+
+void TouchStudioController::animGoToFrame(int frame)
+{
+    if (m_viewManager && m_viewManager->image() && m_viewManager->image()->animationInterface()) {
+        m_viewManager->image()->animationInterface()->requestTimeSwitchWithUndo(qMax(0, frame));
+        QTimer::singleShot(100, this, &TouchStudioController::refreshAnimationState);
+    }
+}
+
+void TouchStudioController::animExportVideo()
+{
+    closePopover();
+    triggerKritaAction(QStringLiteral("render_animation"));
+}
+
+void TouchStudioController::refreshAnimationState()
+{
+    if (m_viewManager && m_viewManager->actionManager()) {
+        if (QAction *act = m_viewManager->actionManager()->actionByName(QStringLiteral("toggle_playback"))) {
+            m_animPlaying = act->isChecked();
+        }
+    }
+    Q_EMIT animationStateChanged();
+}
+
+// --- Gallery / Document Creation (deferred off QML touch stack to prevent crash) ---
+
+void TouchStudioController::createQuickCanvas(int width, int height, double dpi, const QString &name)
+{
+    const int safeW = qBound(64, width, 8192);
+    const int safeH = qBound(64, height, 8192);
+    const double safeDpi = qBound(72.0, dpi, 600.0);
+    const QString safeName = name.isEmpty() ? QStringLiteral("Untitled") : name;
+
+    QTimer::singleShot(0, this, [this, safeW, safeH, safeDpi, safeName]() {
+        if (!m_viewManager || !m_viewManager->mainWindow()) {
+            return;
+        }
+        KisDocument *doc = KisPart::instance()->createDocument();
+        if (!doc) {
+            return;
+        }
+        const KoColorSpace *cs = KoColorSpaceRegistry::instance()->rgb8();
+        KoColor bg(Qt::white, cs);
+        if (!doc->newImage(safeName, safeW, safeH, cs, bg, KisConfig::RASTER_LAYER, 1, QString(), safeDpi / 72.0)) {
+            delete doc;
+            return;
+        }
+        doc->setModified(false);
+        KisPart::instance()->addDocument(doc);
+        m_viewManager->mainWindow()->showDocument(doc);
+    });
+}
+
+void TouchStudioController::createScreenSizeCanvas()
+{
+    int w = 2048;
+    int h = 1536;
+    if (m_viewManager && m_viewManager->mainWindow() && m_viewManager->mainWindow()->screen()) {
+        QScreen *scr = m_viewManager->mainWindow()->screen();
+        const QSize sz = scr->size() * scr->devicePixelRatio();
+        if (sz.width() >= 600 && sz.height() >= 600) {
+            w = qMin(sz.width(), 3840);
+            h = qMin(sz.height(), 2560);
+        }
+    }
+    createQuickCanvas(w, h, 300.0, QStringLiteral("Screen Canvas"));
+}
+
+void TouchStudioController::openFileDialog()
+{
+    QTimer::singleShot(0, this, [this]() { triggerKritaAction(QStringLiteral("file_open")); });
+}
+
+void TouchStudioController::openNewFileDialog()
+{
+    QTimer::singleShot(0, this, [this]() { triggerKritaAction(QStringLiteral("file_new")); });
+}
+
+void TouchStudioController::openRecentDocument(const QString &path)
+{
+    if (path.isEmpty()) {
+        return;
+    }
+    QTimer::singleShot(0, this, [this, path]() {
+        if (m_viewManager && m_viewManager->mainWindow()) {
+            m_viewManager->mainWindow()->openDocument(path, KisMainWindow::None);
+        }
+    });
+}
+
+void TouchStudioController::refreshRecentDocuments()
+{
+    QVariantList list;
+    KConfigGroup recentGroup = KSharedConfig::openConfig()->group(QStringLiteral("RecentFiles"));
+    for (int i = 1; i <= 24; ++i) {
+        const QString raw = recentGroup.readPathEntry(QStringLiteral("File%1").arg(i), QString());
+        if (raw.isEmpty()) {
+            continue;
+        }
+        const QUrl url = QUrl::fromUserInput(raw);
+        const QString path = url.isLocalFile() ? url.toLocalFile() : raw;
+        QString title = recentGroup.readEntry(QStringLiteral("Name%1").arg(i), QString());
+        if (title.isEmpty()) {
+            title = QFileInfo(path).fileName();
+        }
+        QVariantMap item;
+        item.insert(QStringLiteral("title"), title);
+        item.insert(QStringLiteral("path"), path);
+        item.insert(QStringLiteral("ext"), QFileInfo(path).suffix().toUpper());
+        list.append(item);
+    }
+    m_recentDocuments = list;
+    ++m_docVersion;
+    Q_EMIT recentDocumentsChanged();
+}
+
+QImage TouchStudioController::recentDocumentThumbnail(int index) const
+{
+    if (index < 0 || index >= m_recentDocuments.size()) {
+        return QImage();
+    }
+    const QString path = m_recentDocuments[index].toMap().value(QStringLiteral("path")).toString();
+    if (path.isEmpty() || !QFileInfo::exists(path)) {
+        return QImage();
+    }
+    const QString ext = QFileInfo(path).suffix().toLower();
+    if (ext == QStringLiteral("kra") || ext == QStringLiteral("krz") || ext == QStringLiteral("ora")) {
+        QScopedPointer<KoStore> store(KoStore::createStore(path, KoStore::Read));
+        if (store && !store->bad()) {
+            const QStringList candidates = {
+                QStringLiteral("preview.png"),
+                QStringLiteral("mergedimage.png"),
+                QStringLiteral("Thumbnails/thumbnail.png")
+            };
+            for (const QString &entry : candidates) {
+                if (store->hasFile(entry) && store->open(entry)) {
+                    QImage img;
+                    img.loadFromData(store->read(store->size()));
+                    store->close();
+                    if (!img.isNull()) {
+                        return img.scaled(240, 160, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+                    }
+                }
+            }
+        }
+    } else if (ext == QStringLiteral("png") || ext == QStringLiteral("jpg")
+               || ext == QStringLiteral("jpeg") || ext == QStringLiteral("webp")) {
+        QImage img(path);
+        if (!img.isNull()) {
+            return img.scaled(240, 160, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        }
+    }
+    return QImage();
+}
+
+// --- Layers Stack Management ---
+
+KisNodeSP TouchStudioController::layerNodeAt(int index) const
+{
+    if (index < 0 || index >= m_layerNodes.size()) {
+        return nullptr;
+    }
+    return m_layerNodes[index];
+}
+
+void TouchStudioController::collectLayerNodesRecursive(KisNodeSP parent, KisNodeSP active, int depth)
+{
+    if (!parent) {
+        return;
+    }
+    const int count = parent->childCount();
+    for (int i = count - 1; i >= 0; --i) {
+        KisNodeSP node = parent->at(i);
+        if (!node || node->isFakeNode()) {
+            continue;
+        }
+        KisLayer *layer = qobject_cast<KisLayer *>(node.data());
+        KisPaintLayer *paintLayer = qobject_cast<KisPaintLayer *>(node.data());
+        const bool isGroup = qobject_cast<KisGroupLayer *>(node.data()) != nullptr;
+        const bool isMask = qobject_cast<KisMask *>(node.data()) != nullptr;
+
+        QVariantMap item;
+        item.insert(QStringLiteral("name"), node->name());
+        item.insert(QStringLiteral("visible"), node->visible());
+        item.insert(QStringLiteral("opacity"), qRound(node->opacity() * 100.0 / 255.0));
+        item.insert(QStringLiteral("blendMode"), node->compositeOpId());
+        item.insert(QStringLiteral("alphaLocked"), paintLayer ? paintLayer->alphaLocked() : false);
+        item.insert(QStringLiteral("clippingMask"), layer ? layer->alphaChannelDisabled() : false);
+        item.insert(QStringLiteral("locked"), node->userLocked());
+        item.insert(QStringLiteral("isActive"), node == active);
+        item.insert(QStringLiteral("isGroup"), isGroup);
+        item.insert(QStringLiteral("isMask"), isMask);
+        item.insert(QStringLiteral("depth"), depth);
+
+        m_layerNodes.append(node);
+        m_layers.append(item);
+
+        // Recurse into group layers and child masks (transparency/filter masks)
+        if (node->childCount() > 0) {
+            collectLayerNodesRecursive(node, active, qMin(depth + 1, 4));
+        }
+    }
+}
+
+void TouchStudioController::refreshLayers()
+{
+    m_layers.clear();
+    m_layerNodes.clear();
+
+    if (!m_viewManager || !m_viewManager->image()) {
+        Q_EMIT layersChanged();
+        return;
+    }
+
+    KisImageWSP image = m_viewManager->image();
+    KisNodeSP root = image->rootLayer();
+    KisNodeSP active = m_viewManager->activeNode();
+    if (!root) {
+        Q_EMIT layersChanged();
+        return;
+    }
+
+    // Collect top-to-bottom recursively (Procreate/Krita visual order with groups & masks)
+    collectLayerNodesRecursive(root, active, 0);
+    ++m_layerVersion;
+    Q_EMIT layersChanged();
+}
+
+QImage TouchStudioController::layerThumbnail(int index) const
+{
+    KisNodeSP node = layerNodeAt(index);
+    if (!node) {
+        return QImage();
+    }
+    return node->createThumbnail(72, 72);
+}
+
+void TouchStudioController::addPaintLayer()
+{
+    triggerKritaAction(QStringLiteral("add_new_paint_layer"));
+    refreshLayers();
+}
+
+void TouchStudioController::addGroupLayer()
+{
+    triggerKritaAction(QStringLiteral("add_new_group_layer"));
+    refreshLayers();
+}
+
+void TouchStudioController::addTransparencyMask()
+{
+    triggerKritaAction(QStringLiteral("add_new_transparency_mask"));
+    refreshLayers();
+}
+
+void TouchStudioController::selectLayerOpaque()
+{
+    triggerKritaAction(QStringLiteral("selectopaque"));
+}
+
+void TouchStudioController::invertActiveLayer()
+{
+    triggerKritaAction(QStringLiteral("krita_filter_invert"));
+    QTimer::singleShot(150, this, &TouchStudioController::refreshLayers);
+}
+
+void TouchStudioController::selectLayer(int index)
+{
+    KisNodeSP node = layerNodeAt(index);
+    if (!node || !m_viewManager || !m_viewManager->nodeManager()) {
+        return;
+    }
+    m_viewManager->nodeManager()->slotUiActivatedNode(node);
+    refreshLayers();
+}
+
+void TouchStudioController::toggleLayerVisibility(int index)
+{
+    KisNodeSP node = layerNodeAt(index);
+    if (!node) {
+        return;
+    }
+    node->setVisible(!node->visible());
+    node->setDirty();
+    refreshLayers();
+}
+
+void TouchStudioController::setLayerOpacity(int index, qreal opacity01)
+{
+    KisNodeSP node = layerNodeAt(index);
+    if (!node) {
+        return;
+    }
+    const quint8 val = quint8(qBound(0, qRound(opacity01 * 255.0), 255));
+    node->setOpacity(val);
+    node->setDirty();
+    refreshLayers();
+}
+
+void TouchStudioController::setLayerBlendMode(int index, const QString &compositeOpId)
+{
+    KisNodeSP node = layerNodeAt(index);
+    if (!node || compositeOpId.isEmpty()) {
+        return;
+    }
+    node->setCompositeOpId(compositeOpId);
+    node->setDirty();
+    refreshLayers();
+}
+
+void TouchStudioController::toggleLayerAlphaLock(int index)
+{
+    KisNodeSP node = layerNodeAt(index);
+    if (auto *paintLayer = qobject_cast<KisPaintLayer *>(node.data())) {
+        paintLayer->setAlphaLocked(!paintLayer->alphaLocked());
+        refreshLayers();
+    }
+}
+
+void TouchStudioController::toggleLayerClippingMask(int index)
+{
+    KisNodeSP node = layerNodeAt(index);
+    auto *layer = qobject_cast<KisLayer *>(node.data());
+    if (!layer || !m_viewManager || !m_viewManager->image()) {
+        return;
+    }
+
+    // If layer sits directly under root (not inside a clipping group), Krita's Inherit Alpha
+    // is a visual no-op over an opaque background. Wrap via Krita's native Quick Clipping Group!
+    KisNodeSP root = m_viewManager->image()->rootLayer();
+    if (!layer->alphaChannelDisabled() && node->parent() == root) {
+        if (m_viewManager->nodeManager()) {
+            m_viewManager->nodeManager()->slotUiActivatedNode(node);
+        }
+        triggerKritaAction(QStringLiteral("create_quick_clipping_group"));
+        QTimer::singleShot(80, this, &TouchStudioController::refreshLayers);
+        return;
+    }
+
+    layer->disableAlphaChannel(!layer->alphaChannelDisabled());
+    layer->setDirty();
+    refreshLayers();
+}
+
+void TouchStudioController::toggleLayerLock(int index)
+{
+    KisNodeSP node = layerNodeAt(index);
+    if (!node) {
+        return;
+    }
+    node->setUserLocked(!node->userLocked());
+    refreshLayers();
+}
+
+void TouchStudioController::duplicateActiveLayer()
+{
+    if (m_viewManager && m_viewManager->nodeManager()) {
+        m_viewManager->nodeManager()->duplicateActiveNode();
+        refreshLayers();
+    }
+}
+
+void TouchStudioController::mergeActiveLayerDown()
+{
+    triggerKritaAction(QStringLiteral("merge_layer"));
+    refreshLayers();
+}
+
+void TouchStudioController::deleteActiveLayer()
+{
+    if (m_viewManager && m_viewManager->nodeManager() && m_layerNodes.size() > 1) {
+        m_viewManager->nodeManager()->removeNode();
+        refreshLayers();
+    }
+}
+
+void TouchStudioController::moveActiveLayerUp()
+{
+    triggerKritaAction(QStringLiteral("move_layer_up"));
+    refreshLayers();
+}
+
+void TouchStudioController::moveActiveLayerDown()
+{
+    triggerKritaAction(QStringLiteral("move_layer_down"));
+    refreshLayers();
+}
+
+// --- Brush Library Management ---
+
+void TouchStudioController::refreshBrushTags()
+{
+    QStringList tags;
+    tags.append(QStringLiteral("Favorites"));
+    tags.append(QStringLiteral("All"));
+    if (m_tagModel) {
+        const int rows = m_tagModel->rowCount();
+        for (int i = 0; i < rows; ++i) {
+            const QModelIndex idx = m_tagModel->index(i, 0);
+            const QString name = idx.data(Qt::DisplayRole).toString();
+            if (!name.isEmpty() && name != QStringLiteral("All") && name != QStringLiteral("Favorites") && !tags.contains(name)) {
+                tags.append(name);
+            }
+        }
+    }
+    m_brushTags = tags;
+    if (m_selectedBrushTag.isEmpty() || !m_brushTags.contains(m_selectedBrushTag)) {
+        m_selectedBrushTag = QStringLiteral("All");
+    }
+    Q_EMIT brushTagsChanged();
+    Q_EMIT selectedBrushTagChanged();
+}
+
+void TouchStudioController::setSelectedBrushTag(const QString &tag)
+{
+    if (m_selectedBrushTag == tag) {
+        return;
+    }
+    m_selectedBrushTag = tag;
+    Q_EMIT selectedBrushTagChanged();
+    refreshBrushPresets();
+}
+
+void TouchStudioController::setBrushSearchQuery(const QString &query)
+{
+    if (m_brushSearchQuery == query) {
+        return;
+    }
+    m_brushSearchQuery = query;
+    Q_EMIT brushSearchQueryChanged();
+    refreshBrushPresets();
+}
+
+void TouchStudioController::refreshBrushPresets()
+{
+    m_brushPresets.clear();
+    m_presetModelRows.clear();
+
+    if (!m_presetModel) {
+        Q_EMIT brushPresetsChanged();
+        return;
+    }
+
+    const bool favoritesOnly = (m_selectedBrushTag == QStringLiteral("Favorites"));
+    // Apply tag filter if not "All" and not "Favorites"
+    KisTagSP tagObj;
+    if (m_tagModel && !favoritesOnly && m_selectedBrushTag != QStringLiteral("All")) {
+        const int tagRows = m_tagModel->rowCount();
+        for (int i = 0; i < tagRows; ++i) {
+            const QModelIndex idx = m_tagModel->index(i, 0);
+            if (idx.data(Qt::DisplayRole).toString() == m_selectedBrushTag) {
+                tagObj = m_tagModel->tagForIndex(idx);
+                break;
+            }
+        }
+    }
+    m_presetModel->setTagFilter(tagObj);
+    m_presetModel->setSearchText(m_brushSearchQuery);
+
+    const int count = qMin(m_presetModel->rowCount(), favoritesOnly ? 400 : 120);
+    for (int i = 0; i < count; ++i) {
+        const QModelIndex nameIdx = m_presetModel->index(i, KisAbstractResourceModel::Name);
+        const QString name = nameIdx.data(Qt::DisplayRole).toString();
+        const bool isFav = m_favoriteBrushes.contains(name);
+        if (favoritesOnly && !isFav) {
+            continue;
+        }
+        QVariantMap item;
+        item.insert(QStringLiteral("name"), name);
+        item.insert(QStringLiteral("row"), i);
+        item.insert(QStringLiteral("active"), name == m_currentPresetName);
+        item.insert(QStringLiteral("favorite"), isFav);
+        m_brushPresets.append(item);
+        m_presetModelRows.append(i);
+    }
+
+    ++m_brushVersion;
+    Q_EMIT brushPresetsChanged();
+}
+
+QImage TouchStudioController::brushPresetThumbnail(int modelRow) const
+{
+    if (!m_presetModel || modelRow < 0 || modelRow >= m_presetModel->rowCount()) {
+        return QImage();
+    }
+    const QModelIndex largeIdx = m_presetModel->index(modelRow, KisAbstractResourceModel::LargeThumbnail);
+    QVariant v = largeIdx.data(Qt::DecorationRole);
+    if (!v.isValid()) {
+        v = largeIdx.data(Qt::DisplayRole);
+    }
+    if (v.canConvert<QImage>()) {
+        QImage img = v.value<QImage>();
+        if (!img.isNull()) {
+            return img;
+        }
+    }
+    const QModelIndex thumbIdx = m_presetModel->index(modelRow, KisAbstractResourceModel::Thumbnail);
+    QVariant tv = thumbIdx.data(Qt::DecorationRole);
+    if (!tv.isValid()) {
+        tv = thumbIdx.data(Qt::DisplayRole);
+    }
+    if (tv.canConvert<QImage>()) {
+        QImage img = tv.value<QImage>();
+        if (!img.isNull()) {
+            return img;
+        }
+    }
+    KoResourceSP res = m_presetModel->resourceForIndex(m_presetModel->index(modelRow, 0));
+    if (res) {
+        return res->image();
+    }
+    return QImage();
+}
+
+void TouchStudioController::selectBrushPreset(int index)
+{
+    if (!m_presetModel || !resourceProvider() || index < 0 || index >= m_presetModelRows.size()) {
+        return;
+    }
+    const QModelIndex modelIdx = m_presetModel->index(m_presetModelRows[index], 0);
+    KoResourceSP res = m_presetModel->resourceForIndex(modelIdx);
+    KisPaintOpPresetSP preset = res.dynamicCast<KisPaintOpPreset>();
+    if (!preset) {
+        return;
+    }
+    resourceProvider()->setPaintOpPreset(preset);
+    refreshBrushPresets();
+}
+
+// --- Resource Sync ---
+
+void TouchStudioController::syncFromResourceProvider()
+{
+    if (auto *rp = resourceProvider()) {
+        if (auto preset = rp->currentPreset()) {
+            m_currentPresetName = preset->name();
+        }
+    }
+    slotActiveToolChanged();
+    refreshLayers();
+    reconnectAnimationSignals();
+    refreshAnimationState();
+    Q_EMIT brushSizeChanged();
+    Q_EMIT brushOpacityChanged();
+    Q_EMIT brushFlowChanged();
+    Q_EMIT foregroundColorChanged();
+    Q_EMIT currentPresetNameChanged();
+}
+
+void TouchStudioController::slotFGColorChanged(const KoColor &color)
+{
+    pushRecentColor(color.toQColor());
+    Q_EMIT foregroundColorChanged();
+}
+
+void TouchStudioController::slotOpacityChanged(qreal)
+{
+    Q_EMIT brushOpacityChanged();
+}
+
+void TouchStudioController::slotResourceChanged(int key, const QVariant &)
+{
+    if (key == KoCanvasResource::Size) {
+        Q_EMIT brushSizeChanged();
+    } else if (key == KoCanvasResource::Opacity) {
+        Q_EMIT brushOpacityChanged();
+    } else if (key == KoCanvasResource::Flow) {
+        Q_EMIT brushFlowChanged();
+    } else if (key == KoCanvasResource::EraserMode) {
+        slotActiveToolChanged();
+    }
+}
+
+void TouchStudioController::slotActiveToolChanged()
+{
+    const QString id = KoToolManager::instance()->activeToolId();
+    QString nextTool = m_activeTool;
+    if (id == QStringLiteral("KritaShape/KisToolBrush")) {
+        if (eraserMode()) {
+            nextTool = QStringLiteral("eraser");
+        } else if (m_activeTool != QStringLiteral("smudge")) {
+            nextTool = QStringLiteral("brush");
+        }
+    } else if (id == QStringLiteral("KritaSelected/KisToolColorSampler")) {
+        nextTool = QStringLiteral("eyedropper");
+    } else if (id == QStringLiteral("KritaFill/KisToolFill")) {
+        nextTool = QStringLiteral("fill");
+    } else if (id.contains(QStringLiteral("Select"))) {
+        nextTool = QStringLiteral("selection");
+    } else if (id == QStringLiteral("KisToolTransform")) {
+        nextTool = QStringLiteral("transform");
+    } else if (id == QStringLiteral("KisToolCrop")) {
+        nextTool = QStringLiteral("crop");
+    } else if (id == QStringLiteral("KritaShape/KisToolMultiBrush")) {
+        nextTool = QStringLiteral("multibrush");
+    } else if (id == QStringLiteral("KisAssistantTool")) {
+        nextTool = QStringLiteral("assistant");
+    } else if (id == QStringLiteral("ToolReferenceImages")) {
+        nextTool = QStringLiteral("reference");
+    } else if (id == QStringLiteral("SvgTextTool")) {
+        nextTool = QStringLiteral("text");
+    }
+    if (nextTool != m_activeTool) {
+        m_activeTool = nextTool;
+        Q_EMIT activeToolChanged();
+    }
+}
+
+QAction *TouchStudioController::findKritaAction(const QString &actionName) const
+{
+    if (!m_viewManager) {
+        return nullptr;
+    }
+    if (m_viewManager->actionManager()) {
+        if (QAction *action = m_viewManager->actionManager()->actionByName(actionName)) {
+            return action;
+        }
+    }
+    if (m_viewManager->actionCollection()) {
+        if (QAction *action = m_viewManager->actionCollection()->action(actionName)) {
+            return action;
+        }
+    }
+    return nullptr;
+}
+
+void TouchStudioController::triggerKritaAction(const QString &actionName)
+{
+    if (QAction *action = findKritaAction(actionName)) {
+        action->trigger();
+    }
+}

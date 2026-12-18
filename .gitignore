@@ -1,0 +1,13 @@
+# Build artifacts, upstream clones, prebuilt deps, caches, emulator
+/src/
+/tools/
+/build/
+/deps/
+/cache/
+/dist/
+/android-emu/
+
+# OS / Editor
+.DS_Store
+*.swp
+*~

@@ -1,0 +1,21 @@
+<!DOCTYPE RCC><RCC version="1.0">
+<qresource prefix="/touchstudio">
+    <file>qml/GalleryHome.qml</file>
+    <file>qml/ModeSwitchPill.qml</file>
+    <file>qml/TopBar.qml</file>
+    <file>qml/SideBar.qml</file>
+    <file>qml/BottomUndoPill.qml</file>
+    <file>qml/WrenchPopover.qml</file>
+    <file>qml/ToolsPopover.qml</file>
+    <file>qml/BrushSizePopover.qml</file>
+    <file>qml/BrushOpacityPopover.qml</file>
+    <file>qml/AdjustmentsPopover.qml</file>
+    <file>qml/LayersPopover.qml</file>
+    <file>qml/BrushPopover.qml</file>
+    <file>qml/ColorPopover.qml</file>
+    <file>qml/ContextToolBar.qml</file>
+    <file>qml/AnimationBar.qml</file>
+    <file>qml/RadialMenu.qml</file>
+    <file>qml/RestorePill.qml</file>
+</qresource>
+</RCC>
