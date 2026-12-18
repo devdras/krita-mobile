@@ -99,6 +99,9 @@ if [[ "${MODE}" == "all" || "${MODE}" == "apk" ]]; then
         echo "ERROR: No APK found in /wd/krita/_packaging" >&2
         exit 1
     fi
+    APP_VERSION="${KRITA_MOBILE_VERSION:-0.1.0}"
+    VERSIONED_APK="/dist/krita-mobile-${APP_VERSION}.apk"
+    cp -f "${APK_FOUND}" "${VERSIONED_APK}"
     cp -f "${APK_FOUND}" /dist/latest.apk
-    echo "==> Copied APK to /dist/latest.apk ($(du -h /dist/latest.apk | awk '{print $1}'))"
+    echo "==> Copied APK to ${VERSIONED_APK} and /dist/latest.apk ($(du -h "${VERSIONED_APK}" | awk '{print $1}'))"
 fi

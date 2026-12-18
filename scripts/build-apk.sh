@@ -3,7 +3,8 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 IMAGE="invent-registry.kde.org/sysadmin/ci-images/krita-android-sdk36-2204:latest"
-MODE="${1:-all}" # all | deps | build | apk | shell
+MODE="${1:-all}" # all | deps | build | apk | fast-touchstudio | shell
+APP_VERSION="${VERSION:-$(cat "${ROOT_DIR}/VERSION" 2>/dev/null | tr -d '[:space:]' || echo "0.1.0")}"
 
 mkdir -p \
     "${ROOT_DIR}/build/arm64-v8a" \
@@ -19,6 +20,7 @@ DOCKER_ARGS=(
     --rm
     -u 0:0
     --platform linux/amd64
+    -e "KRITA_MOBILE_VERSION=${APP_VERSION}"
     -v "${ROOT_DIR}/src/krita:/src/krita"
     -v "${ROOT_DIR}/tools:/tools"
     -v "${ROOT_DIR}/build/arm64-v8a:/wd/krita/_build"
