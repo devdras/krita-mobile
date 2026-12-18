@@ -250,6 +250,26 @@ void TouchStudioOverlay::enforceDesktopChromeHidden()
     if (!m_mainWindow) {
         return;
     }
+    // Capture initial desktop chrome visibility BEFORE the very first hide so Desktop Mode restores cleanly
+    if (!m_chromeHidden) {
+        if (QMenuBar *mb = m_mainWindow->menuBar()) {
+            m_savedMenuBarVisible = mb->isVisible();
+        }
+        if (QStatusBar *sb = m_mainWindow->statusBar()) {
+            m_savedStatusBarVisible = sb->isVisible();
+        }
+        m_savedToolBars.clear();
+        const auto toolBars = m_mainWindow->findChildren<QToolBar *>();
+        for (QToolBar *tb : toolBars) {
+            m_savedToolBars.append({tb, tb->isVisible()});
+        }
+        m_savedDocks.clear();
+        const auto docks = m_mainWindow->dockWidgets();
+        for (QDockWidget *dock : docks) {
+            m_savedDocks.append({dock, dock->isVisible()});
+        }
+        m_chromeHidden = true;
+    }
     if (QMenuBar *mb = m_mainWindow->menuBar()) {
         mb->hide();
     }
@@ -399,8 +419,9 @@ void TouchStudioOverlay::applyState()
     }
 
     // Case 2: Tablet Mode — First Screen (Gallery Home, no open canvas)
-    // NOTE: Do NOT call setKritaCanvasOnly(true) here — there is no active canvas yet!
+    // Hide desktop chrome behind GalleryHome too so starting a new canvas NEVER flashes old UI!
     if (!hasCanvas) {
+        enforceDesktopChromeHidden();
         m_modeSwitchPill->hide();
         m_topBar->hide();
         m_sideBar->hide();
@@ -433,7 +454,12 @@ void TouchStudioOverlay::applyState()
     }
 
     // Case 3: Tablet Mode — Active Canvas (Pure edge-to-edge canvas + floating HUD)
-    m_galleryHome->hide();
+    // CRITICAL: Keep m_galleryHome covering the window as a dark curtain UNTIL desktop chrome
+    // is completely hidden and Mobile HUD is positioned — eliminates old-UI flash on new canvas!
+    const bool wasOnGallery = m_galleryHome->isVisible();
+    if (wasOnGallery) {
+        m_galleryHome->raise();
+    }
     m_modeSwitchPill->hide();
     hideDesktopChrome();
     m_controller->syncFromResourceProvider();
@@ -485,6 +511,25 @@ void TouchStudioOverlay::applyState()
     }
 
     updateGeometry();
+
+    if (wasOnGallery) {
+        // Keep dark Gallery curtain up briefly while Krita finishes initial canvas layout, then reveal cleanly
+        m_galleryHome->raise();
+        QTimer::singleShot(80, this, [this]() {
+            if (m_mainWindow && m_mainWindow->activeView() && m_controller && m_controller->touchStudioEnabled()) {
+                enforceDesktopChromeHidden();
+                if (m_galleryHome) {
+                    m_galleryHome->hide();
+                }
+                if (m_controller->hudVisible()) {
+                    if (m_topBar) m_topBar->raise();
+                    if (m_sideBar) m_sideBar->raise();
+                }
+            }
+        });
+    } else if (m_galleryHome->isVisible()) {
+        m_galleryHome->hide();
+    }
 }
 
 void TouchStudioOverlay::updateGeometry()

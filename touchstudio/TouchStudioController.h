@@ -254,7 +254,8 @@ public Q_SLOTS:
     // Favorite Brushes
     void toggleFavoriteBrush(const QString &presetName);
 
-    // Custom Palettes
+    // Custom Palettes & Recent Colors
+    void commitRecentColor();
     void createCustomPalette(const QString &name);
     void deleteActiveCustomPalette();
     void addCurrentColorToPalette();
@@ -372,6 +373,8 @@ private:
     QMetaObject::Connection m_animRemConn;
 
     QVariantList m_recentColors;
+    QColor m_pendingRecentColor;
+    QTimer *m_recentColorDebounce{nullptr};
     QVariantList m_recentDocuments;
     QVariantList m_recoverableAutosaves;
     int m_docVersion{0};

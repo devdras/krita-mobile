@@ -70,6 +70,15 @@ TouchStudioController::TouchStudioController(KisViewManager *viewManager, QObjec
 {
     loadConfig();
 
+    m_recentColorDebounce = new QTimer(this);
+    m_recentColorDebounce->setSingleShot(true);
+    m_recentColorDebounce->setInterval(250);
+    connect(m_recentColorDebounce, &QTimer::timeout, this, [this]() {
+        if (m_pendingRecentColor.isValid()) {
+            pushRecentColor(m_pendingRecentColor);
+        }
+    });
+
     // Starter recent colors
     const QList<QColor> defaults = {
         QColor("#141418"), QColor("#FFFFFF"), QColor("#8A8A96"), QColor("#E53935"),
@@ -386,6 +395,9 @@ void TouchStudioController::setWrenchOpen(bool open)
 
 void TouchStudioController::closePopover()
 {
+    if (m_activePopover == QStringLiteral("color")) {
+        commitRecentColor();
+    }
     setActivePopover(QString());
 }
 
@@ -464,9 +476,13 @@ void TouchStudioController::setForegroundColor(const QColor &color)
     if (auto *rp = resourceProvider()) {
         const KoColorSpace *cs = KoColorSpaceRegistry::instance()->rgb8();
         rp->setFGColor(KoColor(color, cs));
-        pushRecentColor(color);
         Q_EMIT foregroundColorChanged();
     }
+}
+
+void TouchStudioController::commitRecentColor()
+{
+    pushRecentColor(foregroundColor());
 }
 
 void TouchStudioController::pushRecentColor(const QColor &color)
@@ -474,13 +490,19 @@ void TouchStudioController::pushRecentColor(const QColor &color)
     if (!color.isValid()) {
         return;
     }
+    const QColor opaque(color.red(), color.green(), color.blue());
+    // Deduplicate exact and perceptually near-identical shades so dragging never fills all boxes
     for (int i = 0; i < m_recentColors.size(); ++i) {
-        if (m_recentColors[i].value<QColor>() == color) {
+        const QColor existing = m_recentColors[i].value<QColor>();
+        const int diff = qAbs(existing.red() - opaque.red())
+                         + qAbs(existing.green() - opaque.green())
+                         + qAbs(existing.blue() - opaque.blue());
+        if (diff < 24) {
             m_recentColors.removeAt(i);
             break;
         }
     }
-    m_recentColors.prepend(color);
+    m_recentColors.prepend(opaque);
     while (m_recentColors.size() > 16) {
         m_recentColors.removeLast();
     }
@@ -1715,7 +1737,12 @@ void TouchStudioController::syncFromResourceProvider()
 
 void TouchStudioController::slotFGColorChanged(const KoColor &color)
 {
-    pushRecentColor(color.toQColor());
+    // When dragging inside ColorPopover, commitRecentColor() is called on touch release.
+    // For external changes (e.g. Eyedropper on canvas), debounce so only final color is recorded.
+    if (m_activePopover != QStringLiteral("color") && m_recentColorDebounce) {
+        m_pendingRecentColor = color.toQColor();
+        m_recentColorDebounce->start();
+    }
     Q_EMIT foregroundColorChanged();
 }
 

@@ -168,6 +168,7 @@ Item {
                     }
                     onPressed: updateRing(mouse.x, mouse.y)
                     onPositionChanged: if (pressed) updateRing(mouse.x, mouse.y)
+                    onReleased: touchStudio.commitRecentColor()
                 }
 
                 // Inner SV Square inside the Hue Ring
@@ -210,6 +211,7 @@ Item {
                         }
                         onPressed: updateInnerSV(mouse.x, mouse.y)
                         onPositionChanged: if (pressed) updateInnerSV(mouse.x, mouse.y)
+                        onReleased: touchStudio.commitRecentColor()
                     }
                 }
             }
@@ -255,6 +257,7 @@ Item {
                     }
                     onPressed: updateSV(mouse.x, mouse.y)
                     onPositionChanged: if (pressed) updateSV(mouse.x, mouse.y)
+                    onReleased: touchStudio.commitRecentColor()
                 }
             }
 
@@ -293,6 +296,7 @@ Item {
                     }
                     onPressed: updateHue(mouse.x)
                     onPositionChanged: if (pressed) updateHue(mouse.x)
+                    onReleased: touchStudio.commitRecentColor()
                 }
             }
 
