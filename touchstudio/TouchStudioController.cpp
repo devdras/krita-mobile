@@ -1123,6 +1123,21 @@ void TouchStudioController::saveAndCloseDocument()
     });
 }
 
+void TouchStudioController::flattenImageDirect()
+{
+    closePopover();
+    if (!m_viewManager || !m_viewManager->image()) {
+        return;
+    }
+    KisImageWSP img = m_viewManager->image();
+    KisNodeSP active = m_viewManager->activeNode();
+    if (!active) {
+        active = img->rootLayer();
+    }
+    img->flatten(active);
+    QTimer::singleShot(150, this, &TouchStudioController::refreshLayers);
+}
+
 void TouchStudioController::refreshRecoverableAutosaves()
 {
     QVariantList list;

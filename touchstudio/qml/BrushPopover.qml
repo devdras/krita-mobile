@@ -11,6 +11,7 @@ Item {
     id: root
     anchors.fill: parent
 
+    readonly property bool compact: root.width < 390
     readonly property color panelBg: "#F217171F"
     readonly property color panelBorder: "#33FFFFFF"
     readonly property color accent: "#3D8BFF"
@@ -101,14 +102,42 @@ Item {
                 }
             }
 
-            // Two-Column Body: Tags (left) + Visual Brush Thumbnail Grid (right)
+            // Phone Compact Horizontal Category Strip (< 390dp)
+            ListView {
+                visible: root.compact
+                Layout.fillWidth: true
+                Layout.preferredHeight: 32
+                orientation: ListView.Horizontal
+                clip: true
+                spacing: 5
+                model: touchStudio.brushTags
+
+                delegate: Rectangle {
+                    height: 30
+                    width: hTagLbl.implicitWidth + 18
+                    radius: 8
+                    color: modelData === touchStudio.selectedBrushTag ? root.accent : "#18FFFFFF"
+                    Text {
+                        id: hTagLbl
+                        anchors.centerIn: parent
+                        text: modelData
+                        color: modelData === touchStudio.selectedBrushTag ? "#FFFFFF" : "#C8C8D8"
+                        font.pixelSize: 11
+                        font.weight: modelData === touchStudio.selectedBrushTag ? Font.DemiBold : Font.Normal
+                    }
+                    MouseArea { anchors.fill: parent; onClicked: touchStudio.selectedBrushTag = modelData }
+                }
+            }
+
+            // Two-Column Body on Tablets (Tags left + Grid right), Full-Width Grid on Phones
             RowLayout {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 spacing: 10
 
-                // Left: Tag Categories
+                // Left: Tag Categories (tablets only)
                 ListView {
+                    visible: !root.compact
                     Layout.preferredWidth: 118
                     Layout.fillHeight: true
                     clip: true

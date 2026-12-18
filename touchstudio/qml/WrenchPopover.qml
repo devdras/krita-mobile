@@ -177,6 +177,19 @@ Item {
                 }
             }
 
+            // Scrollable Tab Body (works cleanly on short phone landscape screens too)
+            Flickable {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                contentWidth: width
+                contentHeight: tabBodyCol.implicitHeight
+                clip: true
+
+                ColumnLayout {
+                    id: tabBodyCol
+                    width: parent.width
+                    spacing: 6
+
             // FILE TAB
             ColumnLayout {
                 visible: root.currentTab === "file"
@@ -184,7 +197,7 @@ Item {
                 spacing: 6
 
                 MenuRow { title: "New Canvas (Screen Size)"; onTriggered: { touchStudio.closePopover(); touchStudio.createScreenSizeCanvas() } }
-                MenuRow { title: "New Canvas (Custom...)"; onTriggered: { touchStudio.closePopover(); touchStudio.openNewFileDialog() } }
+                MenuRow { title: "New Square Canvas (2048px)"; onTriggered: { touchStudio.closePopover(); touchStudio.createQuickCanvas(2048, 2048, 300, "Square Canvas") } }
                 MenuRow { title: "Open File..."; onTriggered: { touchStudio.closePopover(); touchStudio.openFileDialog() } }
                 MenuRow { title: "Save (.kra)"; badge: "KRA"; onTriggered: touchStudio.triggerSave() }
                 MenuRow { title: "Export (.png / .psd / .jpg)"; badge: "EXPORT"; onTriggered: touchStudio.triggerExport() }
@@ -362,7 +375,7 @@ Item {
                         }
                     }
                 }
-                MenuRow { title: "Flatten Image"; onTriggered: touchStudio.triggerAction("flatten_image") }
+                MenuRow { title: "Flatten Image"; onTriggered: touchStudio.flattenImageDirect() }
             }
 
             // PREFS TAB
@@ -387,12 +400,12 @@ Item {
                     onTriggered: { touchStudio.resetToolbarLayout(); touchStudio.closePopover() }
                 }
                 MenuRow {
-                    title: "Krita Full Settings..."
+                    title: "Krita Full Settings (Desktop)..."
                     onTriggered: touchStudio.triggerAction("options_configure")
                 }
             }
-
-            Item { Layout.fillHeight: true }
+                }
+            }
         }
     }
 }

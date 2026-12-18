@@ -12,6 +12,7 @@ Rectangle {
     anchors.fill: parent
     color: "#111116"
 
+    readonly property bool compact: root.width < 680
     readonly property color cardBg: "#1A1A23"
     readonly property color cardBorder: "#2A2A38"
     readonly property color accent: "#3D8BFF"
@@ -24,18 +25,18 @@ Rectangle {
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: 28
-        spacing: 24
+        anchors.margins: root.compact ? 14 : 28
+        spacing: root.compact ? 14 : 24
 
-        // Top Header Bar
+        // Top Header Bar (Row 1 on phones, full single row on tablets)
         RowLayout {
             Layout.fillWidth: true
-            spacing: 14
+            spacing: root.compact ? 8 : 14
 
             // Universal Main Menu Button (same menu as Canvas & Desktop)
             Rectangle {
-                height: 44
-                width: 96
+                Layout.preferredHeight: root.compact ? 40 : 44
+                Layout.preferredWidth: root.compact ? 44 : 96
                 radius: 13
                 color: menuArea.pressed ? "#2E2E3E" : (touchStudio.wrenchOpen ? root.accent : root.cardBg)
                 border.width: 1
@@ -51,6 +52,7 @@ Rectangle {
                         source: "image://touchstudio/icon/menu/FFFFFF"
                     }
                     Text {
+                        visible: !root.compact
                         text: "Menu"
                         color: "#FFFFFF"
                         font.pixelSize: 13
@@ -65,26 +67,27 @@ Rectangle {
             }
 
             ColumnLayout {
-                spacing: 2
+                spacing: 1
                 Text {
                     text: "Gallery"
                     color: "#F4F4F9"
-                    font.pixelSize: 28
+                    font.pixelSize: root.compact ? 22 : 28
                     font.bold: true
                 }
                 Text {
                     text: "Krita Mobile"
                     color: "#8E8EA2"
-                    font.pixelSize: 13
+                    font.pixelSize: root.compact ? 11 : 13
                 }
             }
 
             Item { Layout.fillWidth: true }
 
-            // Segmented Mode Toggle: Tablet | Desktop
+            // Segmented Mode Toggle: Tablet | Desktop (inline on wide tablets)
             Rectangle {
-                height: 44
-                width: modeRow.implicitWidth + 8
+                visible: !root.compact
+                Layout.preferredHeight: 44
+                Layout.preferredWidth: modeRow.implicitWidth + 8
                 radius: 13
                 color: "#1B1B24"
                 border.width: 1
@@ -135,10 +138,11 @@ Rectangle {
                 }
             }
 
-            // Open File Button
+            // Open File Button (inline on wide tablets)
             Rectangle {
-                height: 44
-                width: 108
+                visible: !root.compact
+                Layout.preferredHeight: 44
+                Layout.preferredWidth: 108
                 radius: 13
                 color: openArea.pressed ? "#2E2E3E" : root.cardBg
                 border.width: 1
@@ -160,16 +164,16 @@ Rectangle {
 
             // Primary + New Canvas Button
             Rectangle {
-                height: 44
-                width: 150
+                Layout.preferredHeight: root.compact ? 40 : 44
+                Layout.preferredWidth: root.compact ? 112 : 150
                 radius: 13
                 color: newArea.pressed ? "#2B74E0" : root.accent
 
                 Text {
                     anchors.centerIn: parent
-                    text: "+ New Canvas"
+                    text: root.compact ? "+ New" : "+ New Canvas"
                     color: "#FFFFFF"
-                    font.pixelSize: 14
+                    font.pixelSize: root.compact ? 13 : 14
                     font.bold: true
                 }
                 MouseArea {
@@ -177,6 +181,51 @@ Rectangle {
                     anchors.fill: parent
                     onClicked: touchStudio.createScreenSizeCanvas()
                 }
+            }
+        }
+
+        // Compact Row 2 on Phones: Mode Toggle + Open...
+        RowLayout {
+            visible: root.compact
+            Layout.fillWidth: true
+            spacing: 8
+
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 38
+                radius: 11
+                color: "#1B1B24"
+                border.width: 1
+                border.color: root.cardBorder
+
+                RowLayout {
+                    anchors.fill: parent
+                    anchors.margins: 3
+                    spacing: 3
+                    Rectangle {
+                        Layout.fillWidth: true; Layout.fillHeight: true; radius: 8
+                        color: touchStudio.touchStudioEnabled ? root.accent : "transparent"
+                        Text { anchors.centerIn: parent; text: "Mobile UI"; color: touchStudio.touchStudioEnabled ? "#FFFFFF" : "#9E9EB0"; font.pixelSize: 12; font.bold: touchStudio.touchStudioEnabled }
+                        MouseArea { anchors.fill: parent; onClicked: touchStudio.touchStudioEnabled = true }
+                    }
+                    Rectangle {
+                        Layout.fillWidth: true; Layout.fillHeight: true; radius: 8
+                        color: !touchStudio.touchStudioEnabled ? root.accent : "transparent"
+                        Text { anchors.centerIn: parent; text: "Desktop"; color: !touchStudio.touchStudioEnabled ? "#FFFFFF" : "#9E9EB0"; font.pixelSize: 12; font.bold: !touchStudio.touchStudioEnabled }
+                        MouseArea { anchors.fill: parent; onClicked: touchStudio.touchStudioEnabled = false }
+                    }
+                }
+            }
+
+            Rectangle {
+                Layout.preferredWidth: 88
+                Layout.preferredHeight: 38
+                radius: 11
+                color: openCompactArea.pressed ? "#2E2E3E" : root.cardBg
+                border.width: 1
+                border.color: root.cardBorder
+                Text { anchors.centerIn: parent; text: "Open..."; color: "#EAEAF2"; font.pixelSize: 12; font.weight: Font.DemiBold }
+                MouseArea { id: openCompactArea; anchors.fill: parent; onClicked: touchStudio.openFileDialog() }
             }
         }
 
@@ -197,12 +246,15 @@ Rectangle {
                 spacing: 10
 
                 Text {
-                    text: "Unsaved artwork found (" + touchStudio.recoverableAutosaves.length + ")"
+                    text: "Unsaved artwork (" + touchStudio.recoverableAutosaves.length + ")"
                     color: "#F2F2F8"
-                    font.pixelSize: 13
+                    font.pixelSize: root.compact ? 12 : 13
                     font.bold: true
+                    Layout.fillWidth: root.compact
+                    elide: Text.ElideRight
                 }
                 Text {
+                    visible: !root.compact
                     text: touchStudio.recoverableAutosaves.length > 0
                           ? (touchStudio.recoverableAutosaves[0].modified || "")
                           : ""
@@ -237,59 +289,71 @@ Rectangle {
                 font.bold: true
             }
 
-            RowLayout {
+            // Horizontally scrollable preset strip on phones, full 5-up row on wide tablets
+            Flickable {
                 Layout.fillWidth: true
-                spacing: 12
+                Layout.preferredHeight: root.compact ? 74 : 82
+                contentWidth: root.compact ? presetRow.implicitWidth : width
+                contentHeight: height
+                clip: true
 
-                Repeater {
-                    model: [
-                        { title: "Screen Size", sub: "Native tablet resolution", action: "screen" },
-                        { title: "Square", sub: "2048 × 2048 • 300 DPI", w: 2048, h: 2048, dpi: 300 },
-                        { title: "4K Landscape", sub: "3840 × 2160 • 300 DPI", w: 3840, h: 2160, dpi: 300 },
-                        { title: "A4 Print", sub: "2480 × 3508 • 300 DPI", w: 2480, h: 3508, dpi: 300 },
-                        { title: "Custom...", sub: "Full Krita canvas setup", action: "custom" }
-                    ]
+                RowLayout {
+                    id: presetRow
+                    width: root.compact ? implicitWidth : parent.width
+                    height: parent.height
+                    spacing: root.compact ? 8 : 12
 
-                    Rectangle {
-                        Layout.fillWidth: true
-                        height: 82
-                        radius: 15
-                        color: presetArea.pressed ? "#262634" : root.cardBg
-                        border.width: 1
-                        border.color: presetArea.pressed ? root.accent : root.cardBorder
+                    Repeater {
+                        model: [
+                            { title: "Screen Size", sub: "Native screen", action: "screen" },
+                            { title: "Square", sub: "2048 × 2048 • 300 DPI", w: 2048, h: 2048, dpi: 300 },
+                            { title: "4K Landscape", sub: "3840 × 2160 • 300 DPI", w: 3840, h: 2160, dpi: 300 },
+                            { title: "A4 Print", sub: "2480 × 3508 • 300 DPI", w: 2480, h: 3508, dpi: 300 },
+                            { title: "Custom...", sub: "Width / Height / BG", action: "custom" }
+                        ]
 
-                        ColumnLayout {
-                            anchors.fill: parent
-                            anchors.margins: 14
-                            spacing: 4
+                        Rectangle {
+                            Layout.fillWidth: !root.compact
+                            Layout.preferredWidth: root.compact ? 148 : 160
+                            Layout.fillHeight: true
+                            radius: 14
+                            color: presetArea.pressed ? "#262634" : root.cardBg
+                            border.width: 1
+                            border.color: presetArea.pressed ? root.accent : root.cardBorder
 
-                            Text {
-                                text: modelData.title
-                                color: "#F2F2F8"
-                                font.pixelSize: 15
-                                font.bold: true
-                                elide: Text.ElideRight
-                                Layout.fillWidth: true
+                            ColumnLayout {
+                                anchors.fill: parent
+                                anchors.margins: root.compact ? 10 : 14
+                                spacing: 3
+
+                                Text {
+                                    text: modelData.title
+                                    color: "#F2F2F8"
+                                    font.pixelSize: root.compact ? 13 : 15
+                                    font.bold: true
+                                    elide: Text.ElideRight
+                                    Layout.fillWidth: true
+                                }
+                                Text {
+                                    text: modelData.sub
+                                    color: "#8E8EA2"
+                                    font.pixelSize: root.compact ? 10 : 12
+                                    elide: Text.ElideRight
+                                    Layout.fillWidth: true
+                                }
                             }
-                            Text {
-                                text: modelData.sub
-                                color: "#8E8EA2"
-                                font.pixelSize: 12
-                                elide: Text.ElideRight
-                                Layout.fillWidth: true
-                            }
-                        }
 
-                        MouseArea {
-                            id: presetArea
-                            anchors.fill: parent
-                            onClicked: {
-                                if (modelData.action === "screen") {
-                                    touchStudio.createScreenSizeCanvas()
-                                } else if (modelData.action === "custom") {
-                                    root.customModalOpen = true
-                                } else {
-                                    touchStudio.createQuickCanvas(modelData.w, modelData.h, modelData.dpi, modelData.title)
+                            MouseArea {
+                                id: presetArea
+                                anchors.fill: parent
+                                onClicked: {
+                                    if (modelData.action === "screen") {
+                                        touchStudio.createScreenSizeCanvas()
+                                    } else if (modelData.action === "custom") {
+                                        root.customModalOpen = true
+                                    } else {
+                                        touchStudio.createQuickCanvas(modelData.w, modelData.h, modelData.dpi, modelData.title)
+                                    }
                                 }
                             }
                         }

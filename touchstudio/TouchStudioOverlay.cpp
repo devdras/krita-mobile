@@ -164,6 +164,36 @@ bool TouchStudioOverlay::eventFilter(QObject *watched, QEvent *event)
         }
     }
 
+    // Bulletproof Desktop Chrome Lockdown: prevent Krita actions (e.g. flatten_image,
+    // node switches, focus changes) from ever re-showing desktop chrome in Tablet Mode!
+    if (m_controller && m_controller->touchStudioEnabled() && m_mainWindow
+        && (event->type() == QEvent::Show || event->type() == QEvent::ShowToParent)) {
+        if (QWidget *w = qobject_cast<QWidget *>(watched)) {
+            if (w->window() == m_mainWindow) {
+                bool isDesktopChrome = false;
+                if (qobject_cast<QMenuBar *>(w) || qobject_cast<QStatusBar *>(w) || qobject_cast<QToolBar *>(w)) {
+                    isDesktopChrome = true;
+                } else if (auto *dock = qobject_cast<QDockWidget *>(w)) {
+                    const bool allowToolOpts = m_controller->toolOptionsVisible()
+                                               && m_controller->hudVisible()
+                                               && dock->objectName() == QLatin1String("sharedtooldocker");
+                    isDesktopChrome = !allowToolOpts;
+                } else if (qobject_cast<QTabBar *>(w) && qobject_cast<QMdiArea *>(w->parentWidget())) {
+                    isDesktopChrome = true;
+                }
+                if (isDesktopChrome) {
+                    QPointer<QWidget> guard(w);
+                    QTimer::singleShot(0, this, [guard]() {
+                        if (guard) {
+                            guard->hide();
+                        }
+                    });
+                    return true;
+                }
+            }
+        }
+    }
+
     // Tap-outside-to-dismiss active popover without painting on the canvas
     if (m_controller && !m_controller->activePopover().isEmpty()
         && (event->type() == QEvent::MouseButtonPress || event->type() == QEvent::TouchBegin)) {
@@ -471,19 +501,20 @@ void TouchStudioOverlay::updateGeometry()
 
     m_galleryHome->setGeometry(0, 0, W, H);
 
-    const int margin = 12;
+    const bool compact = (W < 680);
+    const int margin = compact ? 8 : 12;
     // In Desktop Mode, sit cleanly inside the empty top-right of QMenuBar (zero toolbar overlap)
-    m_modeSwitchPill->setGeometry(W - 96 - margin, 2, 96, 28);
+    m_modeSwitchPill->setGeometry(qMax(margin, W - 96 - margin), 2, 96, 28);
 
-    const int topBarH = 54;
-    const int topBarW = qMax(320, W - margin * 2);
+    const int topBarH = compact ? 48 : 54;
+    const int topBarW = qMax(240, W - margin * 2);
     const int topBarY = qBound(margin, margin + m_controller->topBarOffsetY(), qMax(margin, H - topBarH - margin));
     m_topBar->setGeometry(margin, topBarY, topBarW, topBarH);
 
     // Compact floating Bottom-Left Undo / Redo / Radial pill (draggable anywhere!)
     const int pillW = 158;
-    const int pillH = 44;
-    const int animH = 58;
+    const int pillH = compact ? 42 : 44;
+    const int animH = compact ? 52 : 58;
     const int basePillY = m_controller->animationAssistVisible()
                               ? (H - animH - margin * 2 - pillH)
                               : (H - pillH - margin);
@@ -493,52 +524,62 @@ void TouchStudioOverlay::updateGeometry()
     const QRect sideRect(sideX, sideY, pillW, pillH);
     m_sideBar->setGeometry(sideRect);
 
-    const int radialSz = 264;
+    const int radialSz = qMin(264, qMin(W, H) - margin * 4);
     m_radialMenu->setGeometry((W - radialSz) / 2, (H - radialSz) / 2, radialSz, radialSz);
 
-    const int popTop = topBarY + topBarH + 8;
-    const int wrenchW = 310;
-    const int wrenchH = qBound(360, int(H * 0.72), 460);
-    const int wrenchX = m_controller->touchStudioEnabled() ? margin : (W - wrenchW - margin);
+    const int popTop = topBarY + topBarH + 6;
+    const int maxPopW = qMax(220, W - margin * 2);
+    const int maxPopH = qMax(180, H - popTop - margin * 2);
+
+    const int wrenchW = qMin(compact ? maxPopW : 310, maxPopW);
+    const int wrenchH = qMin(qBound(280, int(H * 0.72), 480), maxPopH);
+    const int wrenchX = compact ? margin : (m_controller->touchStudioEnabled() ? margin : qMax(margin, W - wrenchW - margin));
     m_wrenchPopover->setGeometry(wrenchX, popTop, wrenchW, wrenchH);
 
-    const int toolsW = 340;
-    const int toolsH = qBound(420, int(H * 0.76), 540);
-    m_toolsPopover->setGeometry(margin + 96, popTop, toolsW, toolsH);
+    const int toolsW = qMin(compact ? maxPopW : 340, maxPopW);
+    const int toolsH = qMin(qBound(300, int(H * 0.76), 540), maxPopH);
+    const int toolsX = compact ? margin : qBound(margin, margin + 96, qMax(margin, W - toolsW - margin));
+    m_toolsPopover->setGeometry(toolsX, popTop, toolsW, toolsH);
 
-    const int sizeW = 310;
-    const int sizeH = 128;
-    m_sizePopover->setGeometry(qMax(margin, W - sizeW - 150), popTop, sizeW, sizeH);
+    const int sizeW = qMin(310, maxPopW);
+    const int sizeH = qMin(132, maxPopH);
+    const int sizeX = compact ? (W - sizeW) / 2 : qBound(margin, W - sizeW - 150, qMax(margin, W - sizeW - margin));
+    m_sizePopover->setGeometry(sizeX, popTop, sizeW, sizeH);
 
-    const int opW = 310;
-    const int opH = 196;
-    m_opacityPopover->setGeometry(qMax(margin, W - opW - 90), popTop, opW, opH);
+    const int opW = qMin(310, maxPopW);
+    const int opH = qMin(196, maxPopH);
+    const int opX = compact ? (W - opW) / 2 : qBound(margin, W - opW - 90, qMax(margin, W - opW - margin));
+    m_opacityPopover->setGeometry(opX, popTop, opW, opH);
 
-    const int adjW = 280;
-    const int adjH = qBound(360, int(H * 0.72), 480);
-    m_adjustmentsPopover->setGeometry(margin + 96, popTop, adjW, adjH);
+    const int adjW = qMin(compact ? maxPopW : 280, maxPopW);
+    const int adjH = qMin(qBound(280, int(H * 0.72), 480), maxPopH);
+    const int adjX = compact ? margin : qBound(margin, margin + 96, qMax(margin, W - adjW - margin));
+    m_adjustmentsPopover->setGeometry(adjX, popTop, adjW, adjH);
 
-    const int layersW = qBound(290, int(W * 0.30), 360);
-    const int layersH = qBound(340, int(H * 0.68), H - popTop - margin * 2);
+    const int layersW = qMin(compact ? maxPopW : qBound(290, int(W * 0.30), 360), maxPopW);
+    const int layersH = qMin(qBound(280, int(H * 0.68), maxPopH), maxPopH);
     m_layersPopover->setGeometry(W - layersW - margin, popTop, layersW, layersH);
 
-    const int brushW = qBound(380, int(W * 0.42), 480);
-    const int brushH = qBound(360, int(H * 0.68), H - popTop - margin * 2);
+    const int brushW = qMin(compact ? maxPopW : qBound(380, int(W * 0.42), 480), maxPopW);
+    const int brushH = qMin(qBound(300, int(H * 0.70), maxPopH), maxPopH);
     m_brushPopover->setGeometry(W - brushW - margin, popTop, brushW, brushH);
 
-    const int colorW = 340;
-    const int colorH = qMin(456, H - popTop - margin * 2);
+    const int colorW = qMin(compact ? maxPopW : 340, maxPopW);
+    const int colorH = qMin(456, maxPopH);
     m_colorPopover->setGeometry(W - colorW - margin, popTop, colorW, colorH);
 
-    const int animW = qMax(360, W - margin * 2);
+    const int animW = qMax(240, W - margin * 2);
     m_animationBar->setGeometry(margin, H - animH - margin, animW, animH);
 
-    const int ctxH = 54;
+    const int ctxH = compact ? 46 : 54;
     const int ctxW = qMin(W - margin * 2, 780);
-    const int ctxBottom = m_controller->animationAssistVisible() ? (H - animH - margin * 2 - ctxH) : (H - ctxH - margin);
-    m_contextToolBar->setGeometry((W - ctxW) / 2, ctxBottom, ctxW, ctxH);
+    // On narrow phones, stack ContextToolBar above BottomUndoPill so they never overlap!
+    const int ctxBottom = compact
+                              ? (basePillY - ctxH - 6)
+                              : (m_controller->animationAssistVisible() ? (H - animH - margin * 2 - ctxH) : (H - ctxH - margin));
+    m_contextToolBar->setGeometry((W - ctxW) / 2, qMax(popTop, ctxBottom), ctxW, ctxH);
 
-    const int pillSize = 46;
+    const int pillSize = compact ? 42 : 46;
     m_restorePill->setGeometry(W - pillSize - margin, margin, pillSize, pillSize);
 
     if (m_controller->touchStudioEnabled() && m_controller->hudVisible() && m_sideBar->isVisible()) {

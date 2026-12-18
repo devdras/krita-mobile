@@ -200,6 +200,7 @@ public Q_SLOTS:
     void resizeCanvas(int width, int height);
     void closeDocumentDiscarding();
     void saveAndCloseDocument();
+    void flattenImageDirect();
 
     // Tool selection
     void selectBrush();

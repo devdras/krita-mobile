@@ -82,7 +82,7 @@ Item {
                     Layout.fillWidth: true
                 }
                 Rectangle {
-                    width: 36; height: 36; radius: 9
+                    Layout.preferredWidth: 36; Layout.preferredHeight: 36; radius: 9
                     color: closeArea.pressed ? "#33FFFFFF" : "#18FFFFFF"
                     Image {
                         anchors.centerIn: parent
@@ -92,6 +92,18 @@ Item {
                     MouseArea { id: closeArea; anchors.fill: parent; onClicked: touchStudio.closePopover() }
                 }
             }
+
+            Flickable {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                contentWidth: width
+                contentHeight: toolsCol.implicitHeight
+                clip: true
+
+                ColumnLayout {
+                    id: toolsCol
+                    width: parent.width
+                    spacing: 10
 
             // SYMMETRY & GUIDES (Infinite Painter style)
             Text { text: "SYMMETRY & GUIDES"; color: "#7E7E94"; font.pixelSize: 10; font.bold: true }
@@ -145,6 +157,18 @@ Item {
                 columnSpacing: 6
 
                 ToolTile {
+                    title: "ColorDrop Fill"
+                    subtitle: "Tap region to fill"
+                    active: touchStudio.activeTool === "fill"
+                    onClicked: touchStudio.selectFillTool()
+                }
+                ToolTile {
+                    title: "Eyedropper"
+                    subtitle: "Sample color"
+                    active: touchStudio.activeTool === "eyedropper"
+                    onClicked: touchStudio.selectEyedropper()
+                }
+                ToolTile {
                     title: "Selection"
                     subtitle: "Freehand / Rect / Auto"
                     active: touchStudio.activeTool === "selection"
@@ -193,8 +217,8 @@ Item {
                     onClicked: touchStudio.hudVisible = false
                 }
             }
-
-            Item { Layout.fillHeight: true }
+                }
+            }
         }
     }
 }

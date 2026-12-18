@@ -11,6 +11,8 @@ Item {
     id: root
     anchors.fill: parent
 
+    readonly property bool compact: root.width < 680
+    readonly property bool ultraCompact: root.width < 460
     readonly property color barBg: "#EB17171F"
     readonly property color barBorder: "#33FFFFFF"
     readonly property color accentColor: "#3D8BFF"
@@ -21,12 +23,16 @@ Item {
         property string label: ""
         property string iconName: ""
         property bool active: false
-        property bool compact: false
+        property bool iconOnly: false
+        property bool hideLabel: false
         signal clicked()
 
-        implicitWidth: compact ? 40 : Math.max(44, contentRow.implicitWidth + 18)
-        implicitHeight: 38
-        radius: 10
+        readonly property bool showText: !iconOnly && !hideLabel && label.length > 0
+        implicitWidth: showText
+                       ? Math.max(root.ultraCompact ? 34 : 42, contentRow.implicitWidth + (root.ultraCompact ? 10 : 16))
+                       : (root.ultraCompact ? 32 : 38)
+        implicitHeight: root.ultraCompact ? 34 : 38
+        radius: root.ultraCompact ? 8 : 10
         color: area.pressed ? "#44FFFFFF" : (active ? root.activeBg : "transparent")
         border.width: active ? 1 : 0
         border.color: active ? root.accentColor : "transparent"
@@ -34,12 +40,12 @@ Item {
         RowLayout {
             id: contentRow
             anchors.centerIn: parent
-            spacing: 5
+            spacing: root.ultraCompact ? 2 : 5
 
             Image {
                 visible: btn.iconName.length > 0
-                Layout.preferredWidth: 19
-                Layout.preferredHeight: 19
+                Layout.preferredWidth: root.ultraCompact ? 16 : 19
+                Layout.preferredHeight: root.ultraCompact ? 16 : 19
                 sourceSize: Qt.size(38, 38)
                 source: btn.iconName.length > 0
                         ? ("image://touchstudio/icon/" + btn.iconName + "/" + (btn.active ? "3D8BFF" : "EAEAF0"))
@@ -47,10 +53,10 @@ Item {
                 smooth: true
             }
             Text {
-                visible: btn.label.length > 0
+                visible: btn.showText
                 text: btn.label
                 color: btn.active ? "#FFFFFF" : "#EAEAF0"
-                font.pixelSize: 12
+                font.pixelSize: root.ultraCompact ? 10 : 12
                 font.weight: btn.active ? Font.DemiBold : Font.Medium
             }
         }
@@ -62,22 +68,23 @@ Item {
         }
     }
 
-    // Single Unified Floating Top Bar (Left & Right Aligned)
+    // Single Unified Floating Top Bar (Responsive for Phones, Small Tablets & Large Tablets)
     Rectangle {
         anchors.fill: parent
-        radius: 15
+        radius: root.ultraCompact ? 12 : 15
         color: root.barBg
         border.width: 1
         border.color: root.barBorder
 
         RowLayout {
             anchors.fill: parent
-            anchors.leftMargin: 8
-            anchors.rightMargin: 8
-            spacing: 4
+            anchors.leftMargin: root.ultraCompact ? 5 : 8
+            anchors.rightMargin: root.ultraCompact ? 5 : 8
+            spacing: root.ultraCompact ? 2 : 4
 
-            // Vertical drag grip to move Top Bar up/down
+            // Vertical drag grip to move Top Bar up/down (hidden on narrow phones to save space)
             Item {
+                visible: !root.ultraCompact
                 implicitWidth: 20
                 implicitHeight: 38
                 Image {
@@ -99,16 +106,18 @@ Item {
                 }
             }
 
-            // LEFT GROUP: Just 2 clean buttons — Menu + Studio Tools/Effects
+            // LEFT GROUP: Menu + Studio Tools/Effects
             HudButton {
                 iconName: "menu"
                 label: "Menu"
+                hideLabel: root.compact
                 active: touchStudio.wrenchOpen
                 onClicked: touchStudio.wrenchOpen = !touchStudio.wrenchOpen
             }
             HudButton {
                 iconName: "tools"
                 label: "Tools"
+                hideLabel: root.compact
                 active: touchStudio.activePopover === "tools"
                         || touchStudio.activePopover === "adjustments"
                         || touchStudio.mirrorHorizontal
@@ -124,71 +133,76 @@ Item {
             HudButton {
                 iconName: "brush"
                 label: "Brush"
+                hideLabel: root.compact
                 active: touchStudio.activeTool === "brush" || touchStudio.activePopover === "brushes"
                 onClicked: touchStudio.selectBrush()
             }
             HudButton {
                 iconName: "smudge"
-                compact: true
+                iconOnly: true
                 active: touchStudio.activeTool === "smudge"
                 onClicked: touchStudio.selectSmudge()
             }
             HudButton {
                 iconName: "eraser"
-                compact: true
+                iconOnly: true
                 active: touchStudio.activeTool === "eraser"
                 onClicked: touchStudio.selectEraser()
             }
+            // On narrow phones (< 460dp), Fill & Eyedropper live in ToolsPopover so TopBar never clips!
             HudButton {
+                visible: !root.ultraCompact
                 iconName: "fill"
-                compact: true
+                iconOnly: true
                 active: touchStudio.activeTool === "fill"
                 onClicked: touchStudio.selectFillTool()
             }
             HudButton {
+                visible: !root.ultraCompact
                 iconName: "eyedropper"
-                compact: true
+                iconOnly: true
                 active: touchStudio.activeTool === "eyedropper"
                 onClicked: touchStudio.selectEyedropper()
             }
 
-            Rectangle { width: 1; height: 22; color: "#22FFFFFF" }
+            Rectangle { visible: !root.ultraCompact; width: 1; height: 20; color: "#22FFFFFF" }
 
             // Brush Size Popdown Button
             HudButton {
-                iconName: "size"
-                label: Math.round(touchStudio.brushSize) + "px"
+                iconName: root.ultraCompact ? "" : "size"
+                label: Math.round(touchStudio.brushSize) + (root.ultraCompact ? "" : "px")
                 active: touchStudio.activePopover === "size"
                 onClicked: touchStudio.toggleSizePopover()
             }
 
             // Brush Opacity Popdown Button
             HudButton {
-                iconName: "opacity"
+                iconName: root.ultraCompact ? "" : "opacity"
                 label: Math.round(touchStudio.brushOpacity * 100) + "%"
                 active: touchStudio.activePopover === "opacity"
                 onClicked: touchStudio.toggleOpacityPopover()
             }
 
-            Rectangle { width: 1; height: 22; color: "#22FFFFFF" }
+            Rectangle { visible: !root.ultraCompact; width: 1; height: 20; color: "#22FFFFFF" }
 
             HudButton {
                 iconName: "layers"
                 label: "Layers"
+                hideLabel: root.compact
                 active: touchStudio.activePopover === "layers"
                 onClicked: touchStudio.toggleLayersPanel()
             }
 
             // Color Dot Swatch
             Item {
-                implicitWidth: 40
-                implicitHeight: 38
+                implicitWidth: root.ultraCompact ? 32 : 40
+                implicitHeight: root.ultraCompact ? 34 : 38
 
                 Rectangle {
                     anchors.centerIn: parent
-                    width: 28
-                    height: 28
-                    radius: 14
+                    width: root.ultraCompact ? 24 : 28
+                    height: root.ultraCompact ? 24 : 28
+                    radius: width / 2
                     color: touchStudio.foregroundColor
                     border.width: 2.5
                     border.color: (colorArea.pressed || touchStudio.activePopover === "color") ? root.accentColor : "#EAEAF0"
