@@ -780,6 +780,42 @@ void TouchStudioController::toggleFavoriteBrush(const QString &presetName)
     if (presetName.isEmpty()) {
         return;
     }
+
+    // Sync directly with Krita's native "My Favorites" tag so Tablet & Desktop stay unified
+    KisTagSP favTag;
+    if (m_tagModel) {
+        const int tagRows = m_tagModel->rowCount();
+        for (int i = 0; i < tagRows; ++i) {
+            const QModelIndex idx = m_tagModel->index(i, 0);
+            const QString tName = idx.data(Qt::DisplayRole).toString();
+            KisTagSP candidate = m_tagModel->tagForIndex(idx);
+            if (candidate && (candidate->url() == QStringLiteral("My Favorites")
+                              || tName.contains(QStringLiteral("My Favorites"), Qt::CaseInsensitive))) {
+                favTag = candidate;
+                break;
+            }
+        }
+    }
+
+    if (favTag && m_presetModel) {
+        int resId = -1;
+        for (int i = 0; i < m_presetModel->rowCount(); ++i) {
+            if (m_presetModel->index(i, KisAbstractResourceModel::Name).data(Qt::DisplayRole).toString() == presetName) {
+                resId = m_presetModel->index(i, KisAbstractResourceModel::Id).data(Qt::DisplayRole).toInt();
+                break;
+            }
+        }
+        if (resId >= 0) {
+            if (m_presetModel->isResourceTagged(favTag, resId)) {
+                m_presetModel->untagResources(favTag, {resId});
+            } else {
+                m_presetModel->tagResources(favTag, {resId});
+            }
+            refreshBrushPresets();
+            return;
+        }
+    }
+
     if (m_favoriteBrushes.contains(presetName)) {
         m_favoriteBrushes.removeAll(presetName);
     } else {
@@ -1344,7 +1380,11 @@ void TouchStudioController::refreshBrushTags()
         for (int i = 0; i < rows; ++i) {
             const QModelIndex idx = m_tagModel->index(i, 0);
             const QString name = idx.data(Qt::DisplayRole).toString();
-            if (!name.isEmpty() && name != QStringLiteral("All") && name != QStringLiteral("Favorites") && !tags.contains(name)) {
+            if (!name.isEmpty()
+                && name != QStringLiteral("All")
+                && name != QStringLiteral("Favorites")
+                && !name.contains(QStringLiteral("My Favorites"), Qt::CaseInsensitive)
+                && !tags.contains(name)) {
                 tags.append(name);
             }
         }
@@ -1388,27 +1428,34 @@ void TouchStudioController::refreshBrushPresets()
     }
 
     const bool favoritesOnly = (m_selectedBrushTag == QStringLiteral("Favorites"));
-    // Apply tag filter if not "All" and not "Favorites"
+    KisTagSP favTag;
     KisTagSP tagObj;
-    if (m_tagModel && !favoritesOnly && m_selectedBrushTag != QStringLiteral("All")) {
+    if (m_tagModel) {
         const int tagRows = m_tagModel->rowCount();
         for (int i = 0; i < tagRows; ++i) {
             const QModelIndex idx = m_tagModel->index(i, 0);
-            if (idx.data(Qt::DisplayRole).toString() == m_selectedBrushTag) {
-                tagObj = m_tagModel->tagForIndex(idx);
-                break;
+            const QString tName = idx.data(Qt::DisplayRole).toString();
+            KisTagSP candidate = m_tagModel->tagForIndex(idx);
+            if (!favTag && candidate && (candidate->url() == QStringLiteral("My Favorites")
+                                         || tName.contains(QStringLiteral("My Favorites"), Qt::CaseInsensitive))) {
+                favTag = candidate;
+            }
+            if (!favoritesOnly && m_selectedBrushTag != QStringLiteral("All") && tName == m_selectedBrushTag) {
+                tagObj = candidate;
             }
         }
     }
-    m_presetModel->setTagFilter(tagObj);
+    m_presetModel->setTagFilter(favoritesOnly ? favTag : tagObj);
     m_presetModel->setSearchText(m_brushSearchQuery);
 
     const int count = qMin(m_presetModel->rowCount(), favoritesOnly ? 400 : 120);
     for (int i = 0; i < count; ++i) {
         const QModelIndex nameIdx = m_presetModel->index(i, KisAbstractResourceModel::Name);
         const QString name = nameIdx.data(Qt::DisplayRole).toString();
-        const bool isFav = m_favoriteBrushes.contains(name);
-        if (favoritesOnly && !isFav) {
+        const int resId = m_presetModel->index(i, KisAbstractResourceModel::Id).data(Qt::DisplayRole).toInt();
+        const bool isFav = favTag ? m_presetModel->isResourceTagged(favTag, resId)
+                                  : m_favoriteBrushes.contains(name);
+        if (favoritesOnly && !favTag && !isFav) {
             continue;
         }
         QVariantMap item;

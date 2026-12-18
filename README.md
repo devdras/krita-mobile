@@ -4,6 +4,8 @@ A **Procreate / Infinite Painter-inspired tablet painting interface** built as a
 
 Switch seamlessly between **Tablet UI** and full **Desktop UI** from anywhere (Gallery, Canvas, or Desktop menu bar).
 
+> **Download Prebuilt Android APK (`arm64-v8a`):** Grab the latest build from **[GitHub Releases](https://github.com/devdras/krita-mobile/releases/latest)** and tap to install on your Android tablet (or build from source below).
+
 ---
 
 ## Screenshots
