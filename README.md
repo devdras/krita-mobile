@@ -6,6 +6,22 @@ Switch seamlessly between **Tablet UI** and full **Desktop UI** from anywhere (G
 
 ---
 
+## Screenshots
+
+| Unified Canvas HUD | Studio Tools & Live Mirror Symmetry |
+| :---: | :---: |
+| ![Unified Canvas HUD](docs/screenshots/01-canvas-hud.png) | ![Tools and Symmetry](docs/screenshots/02-tools-symmetry.png) |
+
+| Brushes, ★ Favorites & Stabilizer | Layers, Masks & 20 Blend Modes |
+| :---: | :---: |
+| ![Brushes and Stabilizer](docs/screenshots/03-brushes-favorites-stabilizer.png) | ![Layers and Blend Modes](docs/screenshots/04-layers-masks-blends.png) |
+
+| Color Disc & Custom Palettes | 6-Mode Transform & Liquify Bar |
+| :---: | :---: |
+| ![Color Disc and Palettes](docs/screenshots/05-color-disc-palettes.png) | ![Transform and Liquify](docs/screenshots/06-transform-liquify.png) |
+
+---
+
 ## Highlights
 
 - **Canvas-First Floating HUD:** Unified draggable top bar (`Menu | Tools` on the left; `Brush | Smudge | Eraser | Fill | Eyedropper | Size | Opacity | Layers | Color` on the right) and a compact draggable bottom-left `Undo | Redo | Radial` pill — keeping both canvas edges free.
