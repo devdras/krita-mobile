@@ -29,5 +29,5 @@ fi
 echo "==> Publishing ${APK_FILE} to https://github.com/${REPO}/releases/tag/${APP_VERSION}"
 GH_TOKEN="${PERSONAL_TOKEN}" gh release create "${APP_VERSION}" "${APK_FILE}" \
     --repo "${REPO}" \
-    --title "Krita Mobile Touch Studio ${APP_VERSION}" \
+    --title "Krita Mobile ${APP_VERSION}" \
     --generate-notes

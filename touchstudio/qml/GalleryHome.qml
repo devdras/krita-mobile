@@ -67,7 +67,7 @@ Rectangle {
                     font.bold: true
                 }
                 Text {
-                    text: "Krita Touch Studio"
+                    text: "Krita Mobile"
                     color: "#8E8EA2"
                     font.pixelSize: 13
                 }

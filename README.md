@@ -1,4 +1,4 @@
-# Krita Mobile — Touch Studio
+# Krita Mobile
 
 A **Procreate / Infinite Painter-inspired tablet painting interface** built as a clean, isolated QML/C++ extension plugin (`touchstudio/`) on top of **Krita 6 (`krita/6.0`)** for Android (`arm64-v8a`) tablets.
 
