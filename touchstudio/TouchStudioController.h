@@ -55,7 +55,11 @@ class TouchStudioController : public QObject
     Q_PROPERTY(QString currentPresetName READ currentPresetName NOTIFY currentPresetNameChanged)
 
     Q_PROPERTY(QVariantList recentDocuments READ recentDocuments NOTIFY recentDocumentsChanged)
+    Q_PROPERTY(QVariantList recoverableAutosaves READ recoverableAutosaves NOTIFY recoverableAutosavesChanged)
     Q_PROPERTY(int docVersion READ docVersion NOTIFY recentDocumentsChanged)
+    Q_PROPERTY(int canvasWidth READ canvasWidth NOTIFY canvasInfoChanged)
+    Q_PROPERTY(int canvasHeight READ canvasHeight NOTIFY canvasInfoChanged)
+    Q_PROPERTY(bool documentModified READ documentModified NOTIFY canvasInfoChanged)
     Q_PROPERTY(QVariantList layers READ layers NOTIFY layersChanged)
     Q_PROPERTY(int layerVersion READ layerVersion NOTIFY layersChanged)
     Q_PROPERTY(QStringList brushTags READ brushTags NOTIFY brushTagsChanged)
@@ -147,8 +151,12 @@ public:
     QString currentPresetName() const { return m_currentPresetName; }
 
     QVariantList recentDocuments() const { return m_recentDocuments; }
+    QVariantList recoverableAutosaves() const { return m_recoverableAutosaves; }
     int docVersion() const { return m_docVersion; }
     QImage recentDocumentThumbnail(int index) const;
+    int canvasWidth() const;
+    int canvasHeight() const;
+    bool documentModified() const;
 
     QVariantList layers() const { return m_layers; }
     int layerVersion() const { return m_layerVersion; }
@@ -179,11 +187,19 @@ public:
 public Q_SLOTS:
     // Gallery / Document actions
     void createQuickCanvas(int width, int height, double dpi, const QString &name);
+    void createCustomCanvas(int width, int height, double dpi, const QString &name, const QString &bgMode);
     void createScreenSizeCanvas();
     void openFileDialog();
     void openNewFileDialog();
     void openRecentDocument(const QString &path);
     void refreshRecentDocuments();
+    void refreshRecoverableAutosaves();
+    void recoverAutosave(int index);
+    void discardAllAutosaves();
+    void resizeImage(int width, int height);
+    void resizeCanvas(int width, int height);
+    void closeDocumentDiscarding();
+    void saveAndCloseDocument();
 
     // Tool selection
     void selectBrush();
@@ -268,6 +284,7 @@ public Q_SLOTS:
     void selectLayerOpaque();
     void invertActiveLayer();
     void selectLayer(int index);
+    void renameLayer(int index, const QString &newName);
     void toggleLayerVisibility(int index);
     void setLayerOpacity(int index, qreal opacity01);
     void setLayerBlendMode(int index, const QString &compositeOpId);
@@ -307,6 +324,8 @@ Q_SIGNALS:
     void activeToolChanged();
     void currentPresetNameChanged();
     void recentDocumentsChanged();
+    void recoverableAutosavesChanged();
+    void canvasInfoChanged();
     void layersChanged();
     void brushTagsChanged();
     void selectedBrushTagChanged();
@@ -353,6 +372,7 @@ private:
 
     QVariantList m_recentColors;
     QVariantList m_recentDocuments;
+    QVariantList m_recoverableAutosaves;
     int m_docVersion{0};
     QVariantList m_layers;
     QVector<KisNodeWSP> m_layerNodes;

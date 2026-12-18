@@ -1,3 +1,42 @@
+diff --git a/libs/ui/KisAndroidScaling.cpp b/libs/ui/KisAndroidScaling.cpp
+index b861ae7..60af1ac 100644
+--- a/libs/ui/KisAndroidScaling.cpp
++++ b/libs/ui/KisAndroidScaling.cpp
+@@ -83,7 +83,7 @@ KisAndroidScaling *KisAndroidScaling::instance()
+ 
+ void KisAndroidScaling::slotSplashDialogDismissed()
+ {
+-    maybeShowDialog(true);
++    // Do not block initial startup with the Android UI scaling AlertDialog
+ }
+ 
+ void KisAndroidScaling::slotJniSetPrimaryScreenScale(qreal scale)
+diff --git a/libs/ui/KisApplication.cpp b/libs/ui/KisApplication.cpp
+index 4773f1d..6ed0723 100644
+--- a/libs/ui/KisApplication.cpp
++++ b/libs/ui/KisApplication.cpp
+@@ -512,8 +512,8 @@ void KisApplication::loadPlugins()
+ bool KisApplication::start(const KisApplicationArguments &args)
+ {
+     KisScopedPerformanceLogger perfLog(QStringLiteral("KisApplication::start"));
+-#ifdef Q_OS_ANDROID
+-    KisAndroidDonations::showDonationDialog(true);
++#if defined(Q_OS_ANDROID) && !defined(KRITA_TOUCH_STUDIO_NO_STARTUP_POPUPS)
++    // Skip blocking donation splash dialog on startup so Krita Mobile opens straight to Gallery
+ #endif
+ 
+     KisConfig cfg(false);
+@@ -1190,6 +1190,10 @@ void KisApplication::slotSetLongPress(bool enabled)
+ void KisApplication::checkAutosaveFiles()
+ {
+     if (d->batchRun) return;
++#ifdef Q_OS_ANDROID
++    // Handled non-blockingly in Touch Studio GalleryHome so startup never blocks with a desktop dialog
++    return;
++#endif
+ 
+     QDir dir = KisAutoSaveRecoveryDialog::autoSaveLocation();
+ 
 diff --git a/packaging/android/apk/build.gradle b/packaging/android/apk/build.gradle
 index 56ed9ac..66127e6 100644
 --- a/packaging/android/apk/build.gradle

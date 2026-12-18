@@ -164,7 +164,7 @@ Item {
                     id: rowCard
                     readonly property int layerIdx: index
                     width: ListView.view.width
-                    height: isExpanded ? 210 : 58
+                    height: isExpanded ? 248 : 58
                     radius: 12
                     color: modelData.isActive ? "#2A3D8BFF" : (modelData.isGroup ? "#20FFFFFF" : "#15FFFFFF")
                     border.width: 1
@@ -263,11 +263,35 @@ Item {
                             }
                         }
 
-                        // Expanded Controls: Opacity, Alpha Lock, Clipping Mask, Lock, Blend Modes
+                        // Expanded Controls: Rename, Opacity, Alpha Lock, Clipping Mask, Lock, Blend Modes
                         ColumnLayout {
                             visible: rowCard.isExpanded
                             Layout.fillWidth: true
                             spacing: 7
+
+                            // Inline Layer Rename
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 6
+                                Rectangle {
+                                    Layout.fillWidth: true; Layout.preferredHeight: 28; radius: 7
+                                    color: "#121218"; border.width: 1; border.color: "#2C2C3C"
+                                    TextInput {
+                                        id: renameInput
+                                        anchors.fill: parent; anchors.leftMargin: 8; anchors.rightMargin: 8
+                                        verticalAlignment: TextInput.AlignVCenter
+                                        color: "#F2F2F8"; font.pixelSize: 11
+                                        text: modelData.name
+                                        onAccepted: touchStudio.renameLayer(rowCard.layerIdx, text)
+                                    }
+                                }
+                                Rectangle {
+                                    Layout.preferredWidth: 58; Layout.preferredHeight: 28; radius: 7
+                                    color: renArea.pressed ? "#2B74E0" : "#22FFFFFF"
+                                    Text { anchors.centerIn: parent; text: "Rename"; color: "#EAEAF4"; font.pixelSize: 10; font.weight: Font.Medium }
+                                    MouseArea { id: renArea; anchors.fill: parent; onClicked: touchStudio.renameLayer(rowCard.layerIdx, renameInput.text) }
+                                }
+                            }
 
                             // Opacity Slider
                             RowLayout {

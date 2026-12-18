@@ -8,8 +8,12 @@
 
 #include <cmath>
 #include <QAction>
+#include <QDateTime>
+#include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QImage>
+#include <QStandardPaths>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -42,6 +46,7 @@
 #include <kis_action_manager.h>
 #include <kis_canvas_resource_provider.h>
 #include <kis_config.h>
+#include <kis_filter_strategy.h>
 #include <kis_group_layer.h>
 #include <kis_image.h>
 #include <kis_image_animation_interface.h>
@@ -1008,12 +1013,17 @@ void TouchStudioController::refreshAnimationState()
 
 void TouchStudioController::createQuickCanvas(int width, int height, double dpi, const QString &name)
 {
+    createCustomCanvas(width, height, dpi, name, QStringLiteral("white"));
+}
+
+void TouchStudioController::createCustomCanvas(int width, int height, double dpi, const QString &name, const QString &bgMode)
+{
     const int safeW = qBound(64, width, 8192);
     const int safeH = qBound(64, height, 8192);
     const double safeDpi = qBound(72.0, dpi, 600.0);
     const QString safeName = name.isEmpty() ? QStringLiteral("Untitled") : name;
 
-    QTimer::singleShot(0, this, [this, safeW, safeH, safeDpi, safeName]() {
+    QTimer::singleShot(0, this, [this, safeW, safeH, safeDpi, safeName, bgMode]() {
         if (!m_viewManager || !m_viewManager->mainWindow()) {
             return;
         }
@@ -1022,7 +1032,16 @@ void TouchStudioController::createQuickCanvas(int width, int height, double dpi,
             return;
         }
         const KoColorSpace *cs = KoColorSpaceRegistry::instance()->rgb8();
-        KoColor bg(Qt::white, cs);
+        QColor qbg = Qt::white;
+        if (bgMode == QStringLiteral("dark")) {
+            qbg = QColor(QStringLiteral("#1E1E24"));
+        } else if (bgMode == QStringLiteral("transparent")) {
+            qbg = QColor(0, 0, 0, 0);
+        }
+        KoColor bg(qbg, cs);
+        if (bgMode == QStringLiteral("transparent")) {
+            bg.setOpacity(quint8(0));
+        }
         if (!doc->newImage(safeName, safeW, safeH, cs, bg, KisConfig::RASTER_LAYER, 1, QString(), safeDpi / 72.0)) {
             delete doc;
             return;
@@ -1031,6 +1050,133 @@ void TouchStudioController::createQuickCanvas(int width, int height, double dpi,
         KisPart::instance()->addDocument(doc);
         m_viewManager->mainWindow()->showDocument(doc);
     });
+}
+
+int TouchStudioController::canvasWidth() const
+{
+    if (m_viewManager && m_viewManager->image()) {
+        return m_viewManager->image()->width();
+    }
+    return 0;
+}
+
+int TouchStudioController::canvasHeight() const
+{
+    if (m_viewManager && m_viewManager->image()) {
+        return m_viewManager->image()->height();
+    }
+    return 0;
+}
+
+bool TouchStudioController::documentModified() const
+{
+    if (m_viewManager && m_viewManager->document()) {
+        return m_viewManager->document()->isModified();
+    }
+    return false;
+}
+
+void TouchStudioController::resizeImage(int width, int height)
+{
+    if (!m_viewManager || !m_viewManager->image()) {
+        return;
+    }
+    const int safeW = qBound(64, width, 8192);
+    const int safeH = qBound(64, height, 8192);
+    KisImageWSP img = m_viewManager->image();
+    KisFilterStrategy *strategy = KisFilterStrategyRegistry::instance()->value(QStringLiteral("Bicubic"));
+    img->scaleImage(QSize(safeW, safeH), img->xRes(), img->yRes(), strategy);
+    Q_EMIT canvasInfoChanged();
+}
+
+void TouchStudioController::resizeCanvas(int width, int height)
+{
+    if (!m_viewManager || !m_viewManager->image()) {
+        return;
+    }
+    const int safeW = qBound(64, width, 8192);
+    const int safeH = qBound(64, height, 8192);
+    KisImageWSP img = m_viewManager->image();
+    const int dx = (img->width() - safeW) / 2;
+    const int dy = (img->height() - safeH) / 2;
+    img->resizeImage(QRect(dx, dy, safeW, safeH));
+    Q_EMIT canvasInfoChanged();
+}
+
+void TouchStudioController::closeDocumentDiscarding()
+{
+    closePopover();
+    if (m_viewManager && m_viewManager->document()) {
+        m_viewManager->document()->setModified(false);
+    }
+    triggerKritaAction(QStringLiteral("file_close"));
+}
+
+void TouchStudioController::saveAndCloseDocument()
+{
+    closePopover();
+    triggerKritaAction(QStringLiteral("file_save"));
+    QTimer::singleShot(300, this, [this]() {
+        if (m_viewManager && m_viewManager->document() && !m_viewManager->document()->isModified()) {
+            triggerKritaAction(QStringLiteral("file_close"));
+        }
+    });
+}
+
+void TouchStudioController::refreshRecoverableAutosaves()
+{
+    QVariantList list;
+#ifdef Q_OS_ANDROID
+    const QString backupPath = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation)
+                               + QStringLiteral("/krita-backup");
+#else
+    const QString backupPath = QDir::homePath();
+#endif
+    QDir dir(backupPath);
+    QStringList files = dir.entryList(QStringList() << QStringLiteral(".krita-*-*-autosave.kra"), QDir::Files | QDir::Hidden);
+    files += dir.entryList(QStringList() << QStringLiteral("krita-*-*-autosave.kra"), QDir::Files);
+    for (const QString &f : qAsConst(files)) {
+        const QString fullPath = dir.absoluteFilePath(f);
+        const QFileInfo fi(fullPath);
+        if (!fi.exists() || fi.size() <= 0) {
+            continue;
+        }
+        QVariantMap item;
+        item.insert(QStringLiteral("path"), fullPath);
+        item.insert(QStringLiteral("name"), fi.fileName());
+        item.insert(QStringLiteral("modified"), fi.lastModified().toString(QStringLiteral("MMM d, hh:mm")));
+        list.append(item);
+    }
+    m_recoverableAutosaves = list;
+    Q_EMIT recoverableAutosavesChanged();
+}
+
+void TouchStudioController::recoverAutosave(int index)
+{
+    if (index < 0 || index >= m_recoverableAutosaves.size()) {
+        return;
+    }
+    const QString path = m_recoverableAutosaves[index].toMap().value(QStringLiteral("path")).toString();
+    if (path.isEmpty()) {
+        return;
+    }
+    QTimer::singleShot(0, this, [this, path]() {
+        if (m_viewManager && m_viewManager->mainWindow()) {
+            m_viewManager->mainWindow()->openDocument(path, KisMainWindow::RecoveryFile);
+            refreshRecoverableAutosaves();
+        }
+    });
+}
+
+void TouchStudioController::discardAllAutosaves()
+{
+    for (const QVariant &v : qAsConst(m_recoverableAutosaves)) {
+        const QString path = v.toMap().value(QStringLiteral("path")).toString();
+        if (!path.isEmpty()) {
+            QFile::remove(path);
+        }
+    }
+    refreshRecoverableAutosaves();
 }
 
 void TouchStudioController::createScreenSizeCanvas()
@@ -1253,6 +1399,17 @@ void TouchStudioController::selectLayer(int index)
         return;
     }
     m_viewManager->nodeManager()->slotUiActivatedNode(node);
+    refreshLayers();
+}
+
+void TouchStudioController::renameLayer(int index, const QString &newName)
+{
+    KisNodeSP node = layerNodeAt(index);
+    const QString trimmed = newName.trimmed();
+    if (!node || trimmed.isEmpty()) {
+        return;
+    }
+    node->setName(trimmed);
     refreshLayers();
 }
 
@@ -1538,6 +1695,7 @@ void TouchStudioController::syncFromResourceProvider()
     Q_EMIT brushFlowChanged();
     Q_EMIT foregroundColorChanged();
     Q_EMIT currentPresetNameChanged();
+    Q_EMIT canvasInfoChanged();
 }
 
 void TouchStudioController::slotFGColorChanged(const KoColor &color)

@@ -12,6 +12,8 @@ Item {
     anchors.fill: parent
 
     property string currentTab: "file"
+    property bool confirmCloseOpen: false
+    property string resizeMode: "" // "" | "image" | "canvas"
     readonly property color accent: "#3D8BFF"
 
     component MenuRow: Rectangle {
@@ -188,7 +190,53 @@ Item {
                 MenuRow { title: "Export (.png / .psd / .jpg)"; badge: "EXPORT"; onTriggered: touchStudio.triggerExport() }
                 MenuRow { title: "Render Animation Video"; badge: "MP4"; onTriggered: touchStudio.animExportVideo() }
                 MenuRow { title: "Export Time-Lapse Video"; badge: "REC"; onTriggered: touchStudio.exportTimeLapse() }
-                MenuRow { title: "Close to Gallery"; onTriggered: touchStudio.triggerGallery() }
+                MenuRow {
+                    title: "Close to Gallery"
+                    onTriggered: {
+                        if (touchStudio.documentModified) {
+                            root.confirmCloseOpen = true
+                        } else {
+                            touchStudio.triggerGallery()
+                        }
+                    }
+                }
+
+                // Inline Touch Unsaved-Changes Bar (replaces old desktop QMessageBox)
+                Rectangle {
+                    visible: root.confirmCloseOpen
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 74
+                    radius: 10
+                    color: "#22FF6B6B"
+                    border.width: 1
+                    border.color: "#66FF6B6B"
+
+                    ColumnLayout {
+                        anchors.fill: parent
+                        anchors.margins: 8
+                        spacing: 6
+                        Text { text: "Save changes before closing?"; color: "#F4F4FA"; font.pixelSize: 11; font.bold: true }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 6
+                            Rectangle {
+                                Layout.fillWidth: true; Layout.preferredHeight: 30; radius: 7; color: root.accent
+                                Text { anchors.centerIn: parent; text: "Save"; color: "#FFFFFF"; font.pixelSize: 11; font.bold: true }
+                                MouseArea { anchors.fill: parent; onClicked: { root.confirmCloseOpen = false; touchStudio.saveAndCloseDocument() } }
+                            }
+                            Rectangle {
+                                Layout.fillWidth: true; Layout.preferredHeight: 30; radius: 7; color: "#AAFF4D4D"
+                                Text { anchors.centerIn: parent; text: "Discard"; color: "#FFFFFF"; font.pixelSize: 11; font.bold: true }
+                                MouseArea { anchors.fill: parent; onClicked: { root.confirmCloseOpen = false; touchStudio.closeDocumentDiscarding() } }
+                            }
+                            Rectangle {
+                                Layout.fillWidth: true; Layout.preferredHeight: 30; radius: 7; color: "#22FFFFFF"
+                                Text { anchors.centerIn: parent; text: "Cancel"; color: "#E0E0EE"; font.pixelSize: 11 }
+                                MouseArea { anchors.fill: parent; onClicked: root.confirmCloseOpen = false }
+                            }
+                        }
+                    }
+                }
             }
 
             // EDIT TAB
@@ -250,8 +298,70 @@ Item {
                 MenuRow { title: "Reference Images Tool"; onTriggered: touchStudio.selectReferenceTool() }
                 MenuRow { title: "Add Text"; onTriggered: touchStudio.selectTextTool() }
                 MenuRow { title: "Crop Tool"; onTriggered: touchStudio.selectCropTool() }
-                MenuRow { title: "Resize Image"; onTriggered: touchStudio.triggerAction("imagesize") }
-                MenuRow { title: "Resize Canvas"; onTriggered: touchStudio.triggerAction("canvassize") }
+                MenuRow {
+                    title: "Resize Image"
+                    badge: touchStudio.canvasWidth > 0 ? (touchStudio.canvasWidth + "×" + touchStudio.canvasHeight) : ""
+                    onTriggered: {
+                        resizeW.text = String(touchStudio.canvasWidth > 0 ? touchStudio.canvasWidth : 2048)
+                        resizeH.text = String(touchStudio.canvasHeight > 0 ? touchStudio.canvasHeight : 2048)
+                        root.resizeMode = "image"
+                    }
+                }
+                MenuRow {
+                    title: "Resize Canvas"
+                    onTriggered: {
+                        resizeW.text = String(touchStudio.canvasWidth > 0 ? touchStudio.canvasWidth : 2048)
+                        resizeH.text = String(touchStudio.canvasHeight > 0 ? touchStudio.canvasHeight : 2048)
+                        root.resizeMode = "canvas"
+                    }
+                }
+                Rectangle {
+                    visible: root.resizeMode.length > 0
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 86
+                    radius: 10
+                    color: "#1E1E2B"
+                    border.width: 1
+                    border.color: root.accent
+
+                    ColumnLayout {
+                        anchors.fill: parent
+                        anchors.margins: 8
+                        spacing: 6
+                        Text {
+                            text: root.resizeMode === "image" ? "Resize Image (Scale)" : "Resize Canvas (Centered)"
+                            color: "#F0F0FA"; font.pixelSize: 11; font.bold: true
+                        }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 6
+                            Rectangle {
+                                Layout.fillWidth: true; Layout.preferredHeight: 32; radius: 7; color: "#121218"; border.width: 1; border.color: "#2C2C3C"
+                                TextInput { id: resizeW; anchors.fill: parent; anchors.leftMargin: 8; verticalAlignment: TextInput.AlignVCenter; color: "#FFFFFF"; font.pixelSize: 12; inputMethodHints: Qt.ImhDigitsOnly }
+                            }
+                            Text { text: "×"; color: "#9898AC"; font.pixelSize: 12 }
+                            Rectangle {
+                                Layout.fillWidth: true; Layout.preferredHeight: 32; radius: 7; color: "#121218"; border.width: 1; border.color: "#2C2C3C"
+                                TextInput { id: resizeH; anchors.fill: parent; anchors.leftMargin: 8; verticalAlignment: TextInput.AlignVCenter; color: "#FFFFFF"; font.pixelSize: 12; inputMethodHints: Qt.ImhDigitsOnly }
+                            }
+                            Rectangle {
+                                Layout.preferredWidth: 56; Layout.preferredHeight: 32; radius: 7; color: root.accent
+                                Text { anchors.centerIn: parent; text: "Apply"; color: "#FFFFFF"; font.pixelSize: 11; font.bold: true }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    onClicked: {
+                                        var w = parseInt(resizeW.text); var h = parseInt(resizeH.text)
+                                        if (!isNaN(w) && !isNaN(h) && w >= 64 && h >= 64) {
+                                            if (root.resizeMode === "image") touchStudio.resizeImage(w, h)
+                                            else touchStudio.resizeCanvas(w, h)
+                                        }
+                                        root.resizeMode = ""
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 MenuRow { title: "Flatten Image"; onTriggered: touchStudio.triggerAction("flatten_image") }
             }
 

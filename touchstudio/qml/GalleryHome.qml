@@ -16,6 +16,12 @@ Rectangle {
     readonly property color cardBorder: "#2A2A38"
     readonly property color accent: "#3D8BFF"
 
+    property bool customModalOpen: false
+    property int customW: 2048
+    property int customH: 2048
+    property int customDpi: 300
+    property string customBg: "white" // "white" | "dark" | "transparent"
+
     ColumnLayout {
         anchors.fill: parent
         anchors.margins: 28
@@ -174,6 +180,51 @@ Rectangle {
             }
         }
 
+        // Non-blocking Autosave Recovery Banner (replaces old desktop startup popup)
+        Rectangle {
+            visible: touchStudio.recoverableAutosaves.length > 0
+            Layout.fillWidth: true
+            Layout.preferredHeight: 54
+            radius: 14
+            color: "#243D8BFF"
+            border.width: 1
+            border.color: root.accent
+
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 16
+                anchors.rightMargin: 12
+                spacing: 10
+
+                Text {
+                    text: "Unsaved artwork found (" + touchStudio.recoverableAutosaves.length + ")"
+                    color: "#F2F2F8"
+                    font.pixelSize: 13
+                    font.bold: true
+                }
+                Text {
+                    text: touchStudio.recoverableAutosaves.length > 0
+                          ? (touchStudio.recoverableAutosaves[0].modified || "")
+                          : ""
+                    color: "#A8B8D8"
+                    font.pixelSize: 12
+                    Layout.fillWidth: true
+                }
+                Rectangle {
+                    Layout.preferredWidth: 88; Layout.preferredHeight: 34; radius: 9
+                    color: recArea.pressed ? "#2B74E0" : root.accent
+                    Text { anchors.centerIn: parent; text: "Recover"; color: "#FFFFFF"; font.pixelSize: 12; font.bold: true }
+                    MouseArea { id: recArea; anchors.fill: parent; onClicked: touchStudio.recoverAutosave(0) }
+                }
+                Rectangle {
+                    Layout.preferredWidth: 78; Layout.preferredHeight: 34; radius: 9
+                    color: discArea.pressed ? "#38FFFFFF" : "#1EFFFFFF"
+                    Text { anchors.centerIn: parent; text: "Discard"; color: "#D6D6E4"; font.pixelSize: 12 }
+                    MouseArea { id: discArea; anchors.fill: parent; onClicked: touchStudio.discardAllAutosaves() }
+                }
+            }
+        }
+
         // Quick Canvas Presets Strip
         ColumnLayout {
             Layout.fillWidth: true
@@ -236,7 +287,7 @@ Rectangle {
                                 if (modelData.action === "screen") {
                                     touchStudio.createScreenSizeCanvas()
                                 } else if (modelData.action === "custom") {
-                                    touchStudio.openNewFileDialog()
+                                    root.customModalOpen = true
                                 } else {
                                     touchStudio.createQuickCanvas(modelData.w, modelData.h, modelData.dpi, modelData.title)
                                 }
@@ -360,6 +411,167 @@ Rectangle {
                             id: docArea
                             anchors.fill: parent
                             onClicked: touchStudio.openRecentDocument(modelData.path)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Touch-First Custom Canvas Modal (replaces old desktop New Document dialog)
+    Rectangle {
+        visible: root.customModalOpen
+        anchors.fill: parent
+        color: "#AA0A0A10"
+        z: 20
+
+        MouseArea {
+            anchors.fill: parent
+            onClicked: root.customModalOpen = false
+        }
+
+        Rectangle {
+            anchors.centerIn: parent
+            width: Math.min(parent.width - 48, 440)
+            height: 360
+            radius: 20
+            color: "#1B1B24"
+            border.width: 1
+            border.color: "#33FFFFFF"
+
+            MouseArea { anchors.fill: parent } // swallow backdrop clicks
+
+            ColumnLayout {
+                anchors.fill: parent
+                anchors.margins: 20
+                spacing: 14
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    Text { text: "Custom Canvas"; color: "#F4F4FA"; font.pixelSize: 18; font.bold: true; Layout.fillWidth: true }
+                    Rectangle {
+                        Layout.preferredWidth: 34; Layout.preferredHeight: 34; radius: 9
+                        color: "#18FFFFFF"
+                        Image { anchors.centerIn: parent; width: 16; height: 16; sourceSize: Qt.size(32, 32); source: "image://touchstudio/icon/close/C8C8D6" }
+                        MouseArea { anchors.fill: parent; onClicked: root.customModalOpen = false }
+                    }
+                }
+
+                // Width x Height + Swap
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 10
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 4
+                        Text { text: "WIDTH (PX)"; color: "#8E8EA4"; font.pixelSize: 10; font.bold: true }
+                        Rectangle {
+                            Layout.fillWidth: true; Layout.preferredHeight: 40; radius: 10; color: "#121218"; border.width: 1; border.color: "#2C2C3C"
+                            TextInput {
+                                id: wInput
+                                anchors.fill: parent; anchors.leftMargin: 12; anchors.rightMargin: 12
+                                verticalAlignment: TextInput.AlignVCenter
+                                color: "#F4F4FA"; font.pixelSize: 14; inputMethodHints: Qt.ImhDigitsOnly
+                                text: String(root.customW)
+                                onTextChanged: { var v = parseInt(text); if (!isNaN(v) && v >= 64) root.customW = v }
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        Layout.preferredWidth: 42; Layout.preferredHeight: 40; Layout.alignment: Qt.AlignBottom; radius: 10
+                        color: swapArea.pressed ? "#38FFFFFF" : "#1CFFFFFF"
+                        Text { anchors.centerIn: parent; text: "⇄"; color: "#EAEAF4"; font.pixelSize: 16 }
+                        MouseArea {
+                            id: swapArea; anchors.fill: parent
+                            onClicked: {
+                                var tmp = root.customW; root.customW = root.customH; root.customH = tmp
+                                wInput.text = String(root.customW); hInput.text = String(root.customH)
+                            }
+                        }
+                    }
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 4
+                        Text { text: "HEIGHT (PX)"; color: "#8E8EA4"; font.pixelSize: 10; font.bold: true }
+                        Rectangle {
+                            Layout.fillWidth: true; Layout.preferredHeight: 40; radius: 10; color: "#121218"; border.width: 1; border.color: "#2C2C3C"
+                            TextInput {
+                                id: hInput
+                                anchors.fill: parent; anchors.leftMargin: 12; anchors.rightMargin: 12
+                                verticalAlignment: TextInput.AlignVCenter
+                                color: "#F4F4FA"; font.pixelSize: 14; inputMethodHints: Qt.ImhDigitsOnly
+                                text: String(root.customH)
+                                onTextChanged: { var v = parseInt(text); if (!isNaN(v) && v >= 64) root.customH = v }
+                            }
+                        }
+                    }
+                }
+
+                // DPI Chips
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+                    Text { text: "DPI"; color: "#8E8EA4"; font.pixelSize: 11; font.bold: true; Layout.preferredWidth: 46 }
+                    Repeater {
+                        model: [72, 150, 300]
+                        Rectangle {
+                            Layout.fillWidth: true; Layout.preferredHeight: 34; radius: 9
+                            color: root.customDpi === modelData ? root.accent : "#18FFFFFF"
+                            Text { anchors.centerIn: parent; text: modelData + " DPI"; color: "#FFFFFF"; font.pixelSize: 12; font.bold: root.customDpi === modelData }
+                            MouseArea { anchors.fill: parent; onClicked: root.customDpi = modelData }
+                        }
+                    }
+                }
+
+                // Background Chips
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+                    Text { text: "BG"; color: "#8E8EA4"; font.pixelSize: 11; font.bold: true; Layout.preferredWidth: 46 }
+                    Repeater {
+                        model: [
+                            { id: "white", label: "White" },
+                            { id: "dark", label: "Dark" },
+                            { id: "transparent", label: "Transparent" }
+                        ]
+                        Rectangle {
+                            Layout.fillWidth: true; Layout.preferredHeight: 34; radius: 9
+                            color: root.customBg === modelData.id ? root.accent : "#18FFFFFF"
+                            Text { anchors.centerIn: parent; text: modelData.label; color: "#FFFFFF"; font.pixelSize: 12; font.bold: root.customBg === modelData.id }
+                            MouseArea { anchors.fill: parent; onClicked: root.customBg = modelData.id }
+                        }
+                    }
+                }
+
+                Item { Layout.fillHeight: true }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 10
+
+                    Rectangle {
+                        Layout.preferredWidth: 130; Layout.preferredHeight: 42; radius: 11
+                        color: advArea.pressed ? "#33FFFFFF" : "#16FFFFFF"
+                        Text { anchors.centerIn: parent; text: "Desktop Dialog..."; color: "#B8B8CC"; font.pixelSize: 12 }
+                        MouseArea {
+                            id: advArea; anchors.fill: parent
+                            onClicked: { root.customModalOpen = false; touchStudio.openNewFileDialog() }
+                        }
+                    }
+
+                    Rectangle {
+                        Layout.fillWidth: true; Layout.preferredHeight: 42; radius: 11
+                        color: createArea.pressed ? "#2B74E0" : root.accent
+                        Text { anchors.centerIn: parent; text: "Create Canvas"; color: "#FFFFFF"; font.pixelSize: 14; font.bold: true }
+                        MouseArea {
+                            id: createArea; anchors.fill: parent
+                            onClicked: {
+                                root.customModalOpen = false
+                                touchStudio.createCustomCanvas(root.customW, root.customH, root.customDpi, "Custom Canvas", root.customBg)
+                            }
                         }
                     }
                 }

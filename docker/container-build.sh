@@ -71,9 +71,10 @@ if [[ "${MODE}" == "deps" || ! -f "${DEPS_STAMP}" ]]; then
 fi
 
 if [[ "${MODE}" == "fast-touchstudio" ]]; then
-    echo "==> Incremental configure + build + install kritatouchstudio..."
+    echo "==> Incremental configure + build + install kritaui & kritatouchstudio..."
     cmake -S /src/krita -B /wd/krita/_build
-    cmake --build /wd/krita/_build --target kritatouchstudio -j"$(nproc)"
+    cmake --build /wd/krita/_build --target kritaui kritatouchstudio -j"$(nproc)"
+    cmake --install /wd/krita/_build/libs/ui --prefix /wd/krita/_install
     cmake --install /wd/krita/_build/plugins/extensions/touchstudio --prefix /wd/krita/_install
     MODE="apk"
 fi

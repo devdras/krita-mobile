@@ -124,12 +124,12 @@ void TouchStudioOverlay::ensureWidgetsCreated()
     m_modeSwitchPill = createOverlayWidget(QUrl(QStringLiteral("qrc:/touchstudio/qml/ModeSwitchPill.qml")), false, false);
     m_topBar = createOverlayWidget(QUrl(QStringLiteral("qrc:/touchstudio/qml/TopBar.qml")), false, false);
     m_sideBar = createOverlayWidget(QUrl(QStringLiteral("qrc:/touchstudio/qml/BottomUndoPill.qml")), false, false);
-    m_wrenchPopover = createOverlayWidget(QUrl(QStringLiteral("qrc:/touchstudio/qml/WrenchPopover.qml")), false, false);
+    m_wrenchPopover = createOverlayWidget(QUrl(QStringLiteral("qrc:/touchstudio/qml/WrenchPopover.qml")), false, true);
     m_toolsPopover = createOverlayWidget(QUrl(QStringLiteral("qrc:/touchstudio/qml/ToolsPopover.qml")), false, false);
     m_sizePopover = createOverlayWidget(QUrl(QStringLiteral("qrc:/touchstudio/qml/BrushSizePopover.qml")), false, false);
     m_opacityPopover = createOverlayWidget(QUrl(QStringLiteral("qrc:/touchstudio/qml/BrushOpacityPopover.qml")), false, false);
     m_adjustmentsPopover = createOverlayWidget(QUrl(QStringLiteral("qrc:/touchstudio/qml/AdjustmentsPopover.qml")), false, false);
-    m_layersPopover = createOverlayWidget(QUrl(QStringLiteral("qrc:/touchstudio/qml/LayersPopover.qml")), false, false);
+    m_layersPopover = createOverlayWidget(QUrl(QStringLiteral("qrc:/touchstudio/qml/LayersPopover.qml")), false, true);
     m_brushPopover = createOverlayWidget(QUrl(QStringLiteral("qrc:/touchstudio/qml/BrushPopover.qml")), false, true);
     m_colorPopover = createOverlayWidget(QUrl(QStringLiteral("qrc:/touchstudio/qml/ColorPopover.qml")), false, false);
     m_contextToolBar = createOverlayWidget(QUrl(QStringLiteral("qrc:/touchstudio/qml/ContextToolBar.qml")), false, false);
@@ -388,6 +388,7 @@ void TouchStudioOverlay::applyState()
         updateAndroidEdgeExclusion(QRect());
 
         m_controller->refreshRecentDocuments();
+        m_controller->refreshRecoverableAutosaves();
 
         m_galleryHome->show();
         m_galleryHome->raise();
