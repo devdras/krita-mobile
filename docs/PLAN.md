@@ -48,7 +48,21 @@
     - Upgraded `ContextToolBar.qml` with all 6 Transform modes (`Free | Persp | Warp | Cage | Liquify | Mesh`), Selection `Ellipse` & `Feather`, and dedicated bars for `Multibrush`, `Assistants`, `Reference Images` (`Paste Ref`), and `Text`.
     - Added `Edit...` (`show_brush_editor`) + `Off | Basic | Weighted | Stabilizer` brush smoothing bar in `BrushPopover.qml`.
     - Expanded `AdjustmentsPopover.qml` to 14 native filters + `Filter Gallery...`, and wired Time-Lapse Recorder + Grid/Snap into `WrenchPopover.qml`.
-  - [ ] **Future Backlog (Optional):** Floating draggable Reference Window, Brush Stabilizer fine-tune slider, Drag-from-Color-Dot ColorDrop, Qt 6 Android port once upstream finishes Qt6 `arm64-v8a` deps/Gradle.
+  - [x] **Phase 7 — Startup Blocker Audit & GitHub Issues #1–#4 (`0.2.0`–`0.4.0`):**
+    - Removed all 3 initial launch blockers (Android Donation splash, UI Scaling startup dialog, blocking desktop Autosave Recovery dialog -> non-blocking banner in `GalleryHome.qml`).
+    - Added Touch Custom Canvas modal, inline Resize Image/Canvas, inline Unsaved-Close bar, inline Layer Rename, and unified Brush Favorites with Krita's native `My Favorites` tag.
+    - Resolved GitHub Issues #1 (Phone & small-tablet responsive layout), #2 (`QEvent::Show` desktop chrome lockdown + `flattenImageDirect()`), #3 (Recent colors deduplication & commit-on-release + Eyedropper debounce), and #4 (Zero old-UI flash on new canvas creation).
+  - [x] **Phase 8 — Full Qt 6.8.0 + KF 6.7.0 Android `arm64-v8a` Migration (`0.5.0`):**
+    - Unpacked all 62 prebuilt Qt 6.8.0 + KF 6.7.0 Android `arm64-v8a` deps (`deps/arm64-v8a-qt6/`) + Linux x86_64 Qt 6.8.0 host tools (`deps/host-qt6/`) and compiled official Qt 6.8.0 `androiddeployqt`.
+    - Ported all upstream Android C++/CMake/Java/Gradle files cleanly with `#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)` dual-compat (`QJniObject`, `org/qtproject/qt/android/*`, GLES3 headers, FFmpeg 6/Qt 6 media encoder, `MainActivity.java` immersive `WindowInsetsController` fullscreen, `AndroidManifest.xml`, `build.gradle`).
+    - Fixed critical Qt 6 Android bugs caught during 4 rounds of emulator QA (Tablet `2560×1600` + Phone `1080×2410 @ 420dpi`):
+      1. `ExtractStyle.extractNativeChunkInfo20` crash -> `extract_android_style=none` in `AndroidManifest.xml`.
+      2. `KoResourcePaths::getInstallationPrefix()` Qt 6 `AppDataLocation` order reversal (which prevented `kritadefault.profile`, color schemes, and fontconfig from loading -> broke canvas drawing) -> scan `AppDataLocation` entries for `share/`.
+      3. `KisInputManager` Android Qt 6 `TabletPress`/`TabletRelease` `Qt::NoButton -> Qt::LeftButton` fallback.
+      4. `TouchStudioOverlay` `QQuickWidget` `WA_AlwaysStackOnTop` compositing glitch when opening `WrenchPopover` over `GalleryHome` on Phone Portrait.
+      5. `HIDE_SAFE_ASSERTS=ON` + `onWindowFocusChanged` immersive fullscreen lock.
+    - Verified across 4 QA rounds (Tablet Landscape & Phone Portrait): cold launch, Custom Canvas modal, finger & stylus drawing, Undo/Redo, Eraser, Brush Library + Favorites + Stabilizer, Layers + Groups + live thumbnails, Color Disc recent dedup + Palettes, Flatten Image (zero desktop leak), Mirror Horizontal axis, Transform 6-mode bar, Adjustments, Animation Assist, Desktop ↔ Mobile round-trip.
+  - [ ] **Future Backlog (Optional):** Floating draggable Reference Window, Brush Stabilizer fine-tune slider, Drag-from-Color-Dot ColorDrop.
 
 ---
 

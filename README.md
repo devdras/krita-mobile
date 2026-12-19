@@ -1,6 +1,6 @@
 # Krita Mobile
 
-A **Procreate / Infinite Painter-inspired tablet painting interface** built as a clean, isolated QML/C++ extension plugin (`touchstudio/`) on top of **Krita 6 (`krita/6.0`)** for Android (`arm64-v8a`) tablets.
+A **Procreate / Infinite Painter-inspired mobile & tablet painting interface** built as a clean, isolated QML/C++ extension plugin (`touchstudio/`) on top of **Krita 6 (`krita/6.0`, Qt 6.8.0 + KF 6.7.0)** for Android (`arm64-v8a`) tablets and phones.
 
 Switch seamlessly between **Tablet UI** and full **Desktop UI** from anywhere (Gallery, Canvas, or Desktop menu bar).
 
@@ -56,9 +56,10 @@ cd krita-mobile
 #    and sync touchstudio/ into Krita's plugin tree
 ./scripts/setup.sh
 
-# 3. Cross-compile Krita + Touch Studio for Android arm64-v8a inside Docker
+# 3. Cross-compile Krita 6 (Qt 6.8.0 + KF 6.7.0) + Touch Studio for Android arm64-v8a inside Docker
 #    (First cold build fetches prebuilt deps and takes ~45-60 min; ccache persists for fast rebuilds)
-./scripts/build-apk.sh all
+./scripts/build-apk-qt6.sh all
+# (Legacy Qt 5.15 build is also still available via ./scripts/build-apk.sh all)
 ```
 
 When finished, the signed debug APK is written to:

@@ -27,7 +27,12 @@
 #include <QWindow>
 
 #ifdef Q_OS_ANDROID
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+#include <QJniObject>
+#else
 #include <QAndroidJniObject>
+using QJniObject = QAndroidJniObject;
+#endif
 #endif
 
 #include <KisMainWindow.h>
@@ -101,11 +106,11 @@ KisQQuickWidget *TouchStudioOverlay::createOverlayWidget(const QUrl &qmlUrl, boo
     auto *w = new KisQQuickWidget(m_mainWindow);
     if (!opaque) {
         w->setAttribute(Qt::WA_TranslucentBackground, true);
+        w->setAttribute(Qt::WA_AlwaysStackOnTop, true);
         w->setClearColor(Qt::transparent);
     } else {
         w->setClearColor(QColor(QStringLiteral("#111116")));
     }
-    w->setAttribute(Qt::WA_AlwaysStackOnTop, true);
     w->setFocusPolicy((opaque || allowFocus) ? Qt::StrongFocus : Qt::NoFocus);
     w->engine()->addImageProvider(QStringLiteral("touchstudio"),
                                   new TouchStudioImageProvider(m_controller));
@@ -226,7 +231,7 @@ bool TouchStudioOverlay::eventFilter(QObject *watched, QEvent *event)
 void TouchStudioOverlay::reapplyAndroidFullScreen()
 {
 #ifdef Q_OS_ANDROID
-    QAndroidJniObject::callStaticMethod<void>(
+    QJniObject::callStaticMethod<void>(
         "org/krita/android/MainActivity",
         "reapplyFullScreen",
         "()V");
@@ -641,7 +646,7 @@ void TouchStudioOverlay::updateAndroidEdgeExclusion(const QRect &sidebarRect)
                           ? m_mainWindow->windowHandle()->devicePixelRatio()
                           : 1.0;
     if (sidebarRect.isEmpty()) {
-        QAndroidJniObject::callStaticMethod<void>(
+        QJniObject::callStaticMethod<void>(
             "org/krita/android/MainActivity",
             "setEdgeExclusionRect",
             "(IIII)V",
@@ -651,7 +656,7 @@ void TouchStudioOverlay::updateAndroidEdgeExclusion(const QRect &sidebarRect)
         const int y = qMax(0, int(sidebarRect.y() * dpr));
         const int w = int((sidebarRect.width() + 24) * dpr);
         const int h = int(sidebarRect.height() * dpr);
-        QAndroidJniObject::callStaticMethod<void>(
+        QJniObject::callStaticMethod<void>(
             "org/krita/android/MainActivity",
             "setEdgeExclusionRect",
             "(IIII)V",
