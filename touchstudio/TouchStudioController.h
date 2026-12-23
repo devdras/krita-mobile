@@ -51,7 +51,10 @@ class TouchStudioController : public QObject
     Q_PROPERTY(QVariantList recentColors READ recentColors NOTIFY recentColorsChanged)
     Q_PROPERTY(QString activeTool READ activeTool NOTIFY activeToolChanged)
     Q_PROPERTY(QString activeSelectionToolId READ activeSelectionToolId NOTIFY activeToolChanged)
+    Q_PROPERTY(QString activeSelectionBooleanMode READ activeSelectionBooleanMode NOTIFY activeToolChanged)
+    Q_PROPERTY(QString activeTransformMode READ activeTransformMode NOTIFY activeToolChanged)
     Q_PROPERTY(QString activeNativeToolId READ activeNativeToolId NOTIFY activeToolChanged)
+    Q_PROPERTY(bool snapToAssistants READ snapToAssistants NOTIFY symmetryStateChanged)
     Q_PROPERTY(bool eraserMode READ eraserMode NOTIFY activeToolChanged)
     Q_PROPERTY(QString currentPresetName READ currentPresetName NOTIFY currentPresetNameChanged)
 
@@ -156,7 +159,10 @@ public:
 
     QString activeTool() const { return m_activeTool; }
     QString activeSelectionToolId() const { return m_activeSelectionToolId; }
+    QString activeSelectionBooleanMode() const { return m_activeSelectionBooleanMode; }
+    QString activeTransformMode() const { return m_activeTransformMode; }
     QString activeNativeToolId() const { return m_activeNativeToolId; }
+    bool snapToAssistants() const;
     bool eraserMode() const;
     QString currentPresetName() const { return m_currentPresetName; }
 
@@ -229,11 +235,16 @@ public Q_SLOTS:
     void selectFillTool();
     void selectSelectionTool();
     void selectSelectionMode(const QString &toolId);
+    void setSelectionBooleanMode(const QString &mode);
     void selectTransformTool();
     void selectCropTool();
     void selectReferenceTool();
     void selectTextTool();
     void selectNativeTool(const QString &toolId, const QString &touchToolKey);
+    void commitCanvasTool();
+    void cancelCanvasTool();
+    void undoCanvasPoint();
+    void toggleSnapToAssistants();
 
     // Generic action + Export/Canvas/Adjustments
     void triggerAction(const QString &actionName);
@@ -388,6 +399,9 @@ private:
     void saveConfig() const;
     void pushRecentColor(const QColor &color);
     void applyTabletInputDefaults();
+    void ensurePaintLayerActive();
+    void sendCanvasKey(int qtKey);
+    void returnFromEyedropper();
     void reconnectAnimationSignals();
     void reconnectUndoSignals();
     KisPaintOpPresetSP findDefaultSmudgePreset() const;
@@ -404,8 +418,12 @@ private:
     bool m_animPlaying{false};
     QString m_activePopover;
     QString m_activeTool{QStringLiteral("brush")};
+    QString m_previousDrawTool{QStringLiteral("brush")};
     QString m_activeSelectionToolId{QStringLiteral("KisToolSelectOutline")};
+    QString m_activeSelectionBooleanMode{QStringLiteral("replace")};
+    QString m_activeTransformMode{QStringLiteral("KisToolTransformFree")};
     QString m_activeNativeToolId;
+    QTimer *m_eyedropperReturnTimer{nullptr};
     QString m_currentPresetName;
     QMetaObject::Connection m_animTimeConn;
     QMetaObject::Connection m_animAddConn;

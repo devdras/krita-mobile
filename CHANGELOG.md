@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.16.0 — 2026-12-23
+- **Full Tool Audit & Procreate / Infinite Painter / Clip Studio Touch Ergonomics:**
+  - **Bezier Curve, Polygon, Polyline & Crop 1-Tap Commit:** Added `Apply` (`requestStrokeEnd` + `explicitUserStrokeEndRequest`), `Undo Pt`, and `Cancel` touch chips directly to `ContextToolBar` so multi-point shapes and Crop work cleanly without a keyboard.
+  - **Fixed Eraser Mode Leak & Vector-Layer Trap:** Selecting any Create/Fill/Symmetry tool now exits Eraser mode (`setEraserMode(false)`), and selecting Brush/Smudge/Eraser/Fill/Shapes while on a Vector/Text or Group layer auto-switches to the nearest paint layer.
+  - **Selection Power Bar:** Added `Poly` & `Color` selection tools, `Replace | +Add | −Sub` boolean mode chips with active highlights, plus 1-tap `Transform`, `Fill`, `Copy`, `Cut`, and `Paste`.
+  - **Transform, Symmetry & Guides Upgrades:** Added active mode highlighting + `Apply`/`Cancel` chips for Transform, `Mirror H`/`Mirror V` toggles on Radial Symmetry, and 1-tap `Snap` toggle on Assistants & Guides.
+  - **Eyedropper Auto-Return & Polish:** Sampling on canvas now auto-returns to the previous drawing tool after a 260ms drag-preview debounce; native `Tool Options` clears the top bar; immersive fullscreen automatically re-applies after the Android Text keyboard closes.
+
 ## 0.15.0 — 2026-12-23
 - **Native Android `MotionEvent` Pinch-to-Zoom, Pan & Rotate:**
   - Completely bypassed Qt 6.8.0 Android's `QTouchEvent` layer by intercepting raw 2-finger hardware `MotionEvent`s directly in `MainActivity.dispatchTouchEvent` and feeding mutex-coalesced 120Hz → 60fps zoom, midpoint pan, 6°-deadzone rotation (with 45° snap), 2-finger tap Undo, and 3-finger tap Redo straight to `KisCanvasController` via JNI. Works identically in both Tablet Mode and Desktop Mode while passing 1-finger and stylus/S Pen straight through to Qt.

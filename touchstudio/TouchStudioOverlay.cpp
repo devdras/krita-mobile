@@ -12,6 +12,8 @@
 #include <QApplication>
 #include <QDockWidget>
 #include <QEvent>
+#include <QGuiApplication>
+#include <QInputMethod>
 #include <QMdiArea>
 #include <QMdiSubWindow>
 #include <QMenuBar>
@@ -351,6 +353,16 @@ TouchStudioOverlay::TouchStudioOverlay(KisViewManager *viewManager,
                         QTimer::singleShot(450, this, &TouchStudioOverlay::refreshOverlaysAfterResume);
                     }
                 });
+        if (QInputMethod *im = QGuiApplication::inputMethod()) {
+            connect(im, &QInputMethod::visibleChanged, this, [this, im]() {
+                if (!im->isVisible() && m_controller && m_controller->touchStudioEnabled()) {
+                    QTimer::singleShot(80, this, [this]() {
+                        reapplyAndroidFullScreen();
+                        updateGeometry();
+                    });
+                }
+            });
+        }
     }
 
     // Apply synchronously BEFORE KisMainWindow::show() paints frame 1 so Desktop UI never flashes!
@@ -636,8 +648,12 @@ void TouchStudioOverlay::enforceDesktopChromeHidden()
             if (dock->isFloating()) {
                 dock->setFloating(false);
             }
+            // Clear top bar so Tool Options header & first sliders are never clipped behind TopBar!
+            const bool topDocked = (m_controller && m_controller->dockEdge() == QStringLiteral("top"));
+            dock->setContentsMargins(0, topDocked ? 68 : 8, 0, 8);
             dock->show();
         } else {
+            dock->setContentsMargins(0, 0, 0, 0);
             dock->hide();
         }
     }
@@ -770,6 +786,7 @@ void TouchStudioOverlay::restoreDesktopChrome()
         if (!anyDockShown) {
             const auto docks = m_mainWindow->dockWidgets();
             for (QDockWidget *dock : docks) {
+                dock->setContentsMargins(0, 0, 0, 0);
                 const QString name = dock->objectName();
                 if (name == QLatin1String("ToolBox")
                     || name == QLatin1String("KisLayerBox")
@@ -778,6 +795,11 @@ void TouchStudioOverlay::restoreDesktopChrome()
                     || name == QLatin1String("sharedtooldocker")) {
                     dock->setVisible(true);
                 }
+            }
+        } else {
+            const auto docks = m_mainWindow->dockWidgets();
+            for (QDockWidget *dock : docks) {
+                dock->setContentsMargins(0, 0, 0, 0);
             }
         }
 

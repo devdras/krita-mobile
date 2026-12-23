@@ -7,8 +7,12 @@
 #include "TouchStudioController.h"
 
 #include <cmath>
+#include <functional>
 #include <QAction>
+#include <QCoreApplication>
 #include <QDateTime>
+#include <QKeyEvent>
+#include <QWidget>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -30,9 +34,12 @@
 #include <KoColorModelStandardIds.h>
 #include <KoColorSpaceRegistry.h>
 #include <KoStore.h>
+#include <KoToolBase.h>
 #include <KoToolManager.h>
 
 #include <KisDocument.h>
+#include <kis_canvas2.h>
+#include <kis_tool_proxy.h>
 #include <KisMainWindow.h>
 #include <KisPart.h>
 #include <KisResourceModel.h>
@@ -541,6 +548,109 @@ bool TouchStudioController::eraserMode() const
     return false;
 }
 
+void TouchStudioController::ensurePaintLayerActive()
+{
+    if (!m_viewManager || !m_viewManager->image()) {
+        return;
+    }
+    KisNodeSP active = m_viewManager->activeNode();
+    // Already on a paintable layer or mask — nothing to do
+    if (active && (dynamic_cast<KisPaintLayer *>(active.data())
+                   || active->inherits("KisMask"))) {
+        return;
+    }
+    // Find nearest existing paint layer (e.g. right below a Vector/Text layer or inside a Group)
+    KisImageSP img = m_viewManager->image();
+    KisNodeSP root = img->root();
+    if (!root) {
+        return;
+    }
+    KisNodeSP foundPaint;
+    std::function<void(KisNodeSP)> findTopPaint = [&](KisNodeSP parent) {
+        for (int i = parent->childCount() - 1; i >= 0 && !foundPaint; --i) {
+            KisNodeSP child = parent->at(i);
+            if (!child || child->isFakeNode()) {
+                continue;
+            }
+            if (dynamic_cast<KisPaintLayer *>(child.data()) && child->visible() && !child->userLocked()) {
+                foundPaint = child;
+                return;
+            }
+            if (child->childCount() > 0) {
+                findTopPaint(child);
+            }
+        }
+    };
+    findTopPaint(root);
+    if (foundPaint && m_viewManager->nodeManager()) {
+        m_viewManager->nodeManager()->slotUiActivatedNode(foundPaint);
+        refreshLayers();
+    } else {
+        addPaintLayer();
+    }
+}
+
+void TouchStudioController::sendCanvasKey(int qtKey)
+{
+    if (!m_viewManager || !m_viewManager->canvasBase()) {
+        return;
+    }
+    if (QWidget *cw = m_viewManager->canvasBase()->canvasWidget()) {
+        cw->setFocus();
+        QKeyEvent press(QEvent::KeyPress, qtKey, Qt::NoModifier);
+        QKeyEvent release(QEvent::KeyRelease, qtKey, Qt::NoModifier);
+        QCoreApplication::sendEvent(cw, &press);
+        QCoreApplication::sendEvent(cw, &release);
+    }
+}
+
+void TouchStudioController::commitCanvasTool()
+{
+    // Use Krita's canonical KisToolInvocationAction commit path so Bezier Curve,
+    // Polygon, Polyline, Crop, and Transform all commit cleanly without keyboard focus!
+    if (m_viewManager && m_viewManager->image()) {
+        m_viewManager->image()->requestStrokeEnd();
+    }
+    if (m_viewManager && m_viewManager->canvasBase()) {
+        if (auto *tp = qobject_cast<KisToolProxy *>(m_viewManager->canvasBase()->toolProxy())) {
+            tp->explicitUserStrokeEndRequest();
+        }
+    }
+}
+
+void TouchStudioController::cancelCanvasTool()
+{
+    if (m_viewManager && m_viewManager->image()) {
+        m_viewManager->image()->requestStrokeCancellation();
+    }
+}
+
+void TouchStudioController::undoCanvasPoint()
+{
+    if (m_viewManager && m_viewManager->canvasBase()) {
+        if (KoToolBase *tool = KoToolManager::instance()->toolById(
+                m_viewManager->canvasBase(), KoToolManager::instance()->activeToolId())) {
+            tool->requestUndoDuringStroke();
+        }
+    }
+}
+
+void TouchStudioController::returnFromEyedropper()
+{
+    if (m_activeTool != QStringLiteral("eyedropper")) {
+        return;
+    }
+    if (m_previousDrawTool == QStringLiteral("smudge")) {
+        selectSmudge();
+    } else if (m_previousDrawTool == QStringLiteral("eraser")) {
+        selectEraser();
+    } else if (m_previousDrawTool == QStringLiteral("fill")) {
+        selectFillTool();
+    } else {
+        selectBrush();
+    }
+}
+
 void TouchStudioController::selectBrush()
 {
     if (m_activeTool == QStringLiteral("brush")) {
@@ -548,6 +658,7 @@ void TouchStudioController::selectBrush()
         return;
     }
     closePopover();
+    ensurePaintLayerActive();
     if (auto *rp = resourceProvider()) {
         rp->setEraserMode(false);
         if (m_lastBrushPreset) {
@@ -556,6 +667,7 @@ void TouchStudioController::selectBrush()
     }
     KoToolManager::instance()->switchToolRequested(QStringLiteral("KritaShape/KisToolBrush"));
     m_activeTool = QStringLiteral("brush");
+    m_previousDrawTool = m_activeTool;
     Q_EMIT activeToolChanged();
 }
 
@@ -566,6 +678,7 @@ void TouchStudioController::selectSmudge()
         return;
     }
     closePopover();
+    ensurePaintLayerActive();
     if (auto *rp = resourceProvider()) {
         rp->setEraserMode(false);
         if (!m_lastSmudgePreset) {
@@ -577,6 +690,7 @@ void TouchStudioController::selectSmudge()
     }
     KoToolManager::instance()->switchToolRequested(QStringLiteral("KritaShape/KisToolBrush"));
     m_activeTool = QStringLiteral("smudge");
+    m_previousDrawTool = m_activeTool;
     Q_EMIT activeToolChanged();
 }
 
@@ -587,6 +701,7 @@ void TouchStudioController::selectEraser()
         return;
     }
     closePopover();
+    ensurePaintLayerActive();
     KoToolManager::instance()->switchToolRequested(QStringLiteral("KritaShape/KisToolBrush"));
     if (auto *rp = resourceProvider()) {
         rp->setEraserMode(true);
@@ -595,12 +710,16 @@ void TouchStudioController::selectEraser()
         }
     }
     m_activeTool = QStringLiteral("eraser");
+    m_previousDrawTool = m_activeTool;
     Q_EMIT activeToolChanged();
 }
 
 void TouchStudioController::selectEyedropper()
 {
     closePopover();
+    if (m_activeTool != QStringLiteral("eyedropper")) {
+        m_previousDrawTool = m_activeTool;
+    }
     KoToolManager::instance()->switchToolRequested(QStringLiteral("KritaSelected/KisToolColorSampler"));
     m_activeTool = QStringLiteral("eyedropper");
     Q_EMIT activeToolChanged();
@@ -609,15 +728,23 @@ void TouchStudioController::selectEyedropper()
 void TouchStudioController::selectFillTool()
 {
     closePopover();
+    ensurePaintLayerActive();
+    if (auto *rp = resourceProvider()) {
+        rp->setEraserMode(false);
+    }
     KoToolManager::instance()->switchToolRequested(QStringLiteral("KritaFill/KisToolFill"));
     m_activeTool = QStringLiteral("fill");
+    m_previousDrawTool = m_activeTool;
     Q_EMIT activeToolChanged();
 }
 
 void TouchStudioController::selectSelectionTool()
 {
     closePopover();
-    KoToolManager::instance()->switchToolRequested(QStringLiteral("KisToolSelectOutline"));
+    if (m_activeSelectionToolId.isEmpty()) {
+        m_activeSelectionToolId = QStringLiteral("KisToolSelectOutline");
+    }
+    KoToolManager::instance()->switchToolRequested(m_activeSelectionToolId);
     m_activeTool = QStringLiteral("selection");
     Q_EMIT activeToolChanged();
 }
@@ -633,10 +760,30 @@ void TouchStudioController::selectSelectionMode(const QString &toolId)
     Q_EMIT activeToolChanged();
 }
 
+void TouchStudioController::setSelectionBooleanMode(const QString &mode)
+{
+    QString actionId;
+    if (mode == QStringLiteral("replace")) {
+        actionId = QStringLiteral("selection_tool_mode_replace");
+    } else if (mode == QStringLiteral("add")) {
+        actionId = QStringLiteral("selection_tool_mode_add");
+    } else if (mode == QStringLiteral("subtract")) {
+        actionId = QStringLiteral("selection_tool_mode_subtract");
+    } else if (mode == QStringLiteral("intersect")) {
+        actionId = QStringLiteral("selection_tool_mode_intersect");
+    } else {
+        return;
+    }
+    m_activeSelectionBooleanMode = mode;
+    triggerKritaAction(actionId);
+    Q_EMIT activeToolChanged();
+}
+
 void TouchStudioController::selectTransformTool()
 {
     closePopover();
     KoToolManager::instance()->switchToolRequested(QStringLiteral("KisToolTransform"));
+    m_activeTransformMode = QStringLiteral("KisToolTransformFree");
     m_activeTool = QStringLiteral("transform");
     Q_EMIT activeToolChanged();
 }
@@ -669,6 +816,16 @@ void TouchStudioController::selectTextTool()
 void TouchStudioController::selectNativeTool(const QString &toolId, const QString &touchToolKey)
 {
     closePopover();
+    // Always exit Eraser mode and ensure a paintable layer is active for raster Create/Edit tools!
+    if (touchToolKey == QStringLiteral("shape")
+        || touchToolKey == QStringLiteral("gradient")
+        || touchToolKey == QStringLiteral("enclose_fill")
+        || touchToolKey == QStringLiteral("smart_patch")) {
+        ensurePaintLayerActive();
+        if (auto *rp = resourceProvider()) {
+            rp->setEraserMode(false);
+        }
+    }
     KoToolManager::instance()->switchToolRequested(toolId);
     m_activeNativeToolId = toolId;
     m_activeTool = touchToolKey;
@@ -840,7 +997,23 @@ void TouchStudioController::selectTransformMode(const QString &actionName)
     if (m_activeTool != QStringLiteral("transform")) {
         selectTransformTool();
     }
+    m_activeTransformMode = actionName;
     triggerKritaAction(actionName);
+    Q_EMIT activeToolChanged();
+}
+
+bool TouchStudioController::snapToAssistants() const
+{
+    if (QAction *a = findKritaAction(QStringLiteral("toggle_assistant"))) {
+        return a->isChecked();
+    }
+    return false;
+}
+
+void TouchStudioController::toggleSnapToAssistants()
+{
+    triggerKritaAction(QStringLiteral("toggle_assistant"));
+    Q_EMIT symmetryStateChanged();
 }
 
 bool TouchStudioController::mirrorHorizontal() const
@@ -894,6 +1067,10 @@ void TouchStudioController::toggleWrapAroundMode()
 void TouchStudioController::selectMultibrushTool()
 {
     closePopover();
+    ensurePaintLayerActive();
+    if (auto *rp = resourceProvider()) {
+        rp->setEraserMode(false);
+    }
     KoToolManager::instance()->switchToolRequested(QStringLiteral("KritaShape/KisToolMultiBrush"));
     m_activeTool = QStringLiteral("multibrush");
     Q_EMIT activeToolChanged();
@@ -2059,6 +2236,18 @@ void TouchStudioController::slotFGColorChanged(const KoColor &color)
     if (m_activePopover != QStringLiteral("color") && m_recentColorDebounce) {
         m_pendingRecentColor = color.toQColor();
         m_recentColorDebounce->start();
+    }
+    // Procreate / Infinite Painter / CSP ergonomic: auto-return to previous drawing tool
+    // briefly after sampling a color with Eyedropper so artist never gets stuck in Eyedropper!
+    if (m_activeTool == QStringLiteral("eyedropper") && m_activePopover.isEmpty()) {
+        if (!m_eyedropperReturnTimer) {
+            m_eyedropperReturnTimer = new QTimer(this);
+            m_eyedropperReturnTimer->setSingleShot(true);
+            m_eyedropperReturnTimer->setInterval(260);
+            connect(m_eyedropperReturnTimer, &QTimer::timeout,
+                    this, &TouchStudioController::returnFromEyedropper);
+        }
+        m_eyedropperReturnTimer->start();
     }
     Q_EMIT foregroundColorChanged();
 }
