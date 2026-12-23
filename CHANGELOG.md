@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.11.0 — 2026-12-23
+- **Android 15/16 Camera Cutout Safe Area:** Attached runtime `WindowInsets` listener on `android.R.id.content` (avoiding `QtActivity`'s `decorView` overwrite) reading `displayCutout()` + `statusBars()`/`navigationBars()` and physically padding the Qt root viewport with a `#000000` black bezel below the front-facing camera cutout on devices where API 35/36 enforces edge-to-edge (#24).
+
 ## 0.10.0 — 2026-12-23
 - **Infinite Painter-Style Tools Menu:** Reorganized `Tools` with category tabs (`All | Create | Guides | Edit | View`) covering `CREATE`, `GUIDES & SYMMETRY`, `EDIT & TRANSFORM`, and `VIEW & STUDIO`.
 - **Exposed Native Krita Tools:** Added **Line**, **Rectangle**, **Ellipse**, **Curve (Bezier)**, **Polygon**, **Polyline**, **Gradient**, **Enclose & Fill**, and **Smart Patch** (content-aware remove) directly to the Tools menu.

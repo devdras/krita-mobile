@@ -1118,10 +1118,10 @@ index dea6ae7..5d245bd 100644
              return List.of();
          }
 diff --git a/packaging/android/apk/src/org/krita/android/MainActivity.java b/packaging/android/apk/src/org/krita/android/MainActivity.java
-index 1675ac9..9119460 100644
+index 1675ac9..684e32b 100644
 --- a/packaging/android/apk/src/org/krita/android/MainActivity.java
 +++ b/packaging/android/apk/src/org/krita/android/MainActivity.java
-@@ -17,6 +17,7 @@ import android.app.ServiceStartNotAllowedException;
+@@ -17,26 +17,33 @@ import android.app.ServiceStartNotAllowedException;
  import android.content.Intent;
  import android.graphics.Bitmap;
  import android.graphics.BitmapFactory;
@@ -1129,7 +1129,8 @@ index 1675ac9..9119460 100644
  import android.net.Uri;
  import android.os.Build;
  import android.os.Bundle;
-@@ -24,19 +25,24 @@ import android.util.Log;
+ import android.util.Log;
++import android.view.DisplayCutout;
  import android.view.InputDevice;
  import android.view.KeyEvent;
  import android.view.MotionEvent;
@@ -1156,7 +1157,7 @@ index 1675ac9..9119460 100644
  
  import java.util.function.BiConsumer;
  import java.util.function.Consumer;
-@@ -44,6 +50,7 @@ import java.util.function.Consumer;
+@@ -44,17 +51,31 @@ import java.util.function.Consumer;
  public class MainActivity extends QtActivity {
  
      private static final String TAG = "krita.MainActivity";
@@ -1164,14 +1165,23 @@ index 1675ac9..9119460 100644
      private static boolean applicationLoaded = false;
      private static String applicationLoadingText = "";
      private boolean haveLibsLoaded = false;
-@@ -51,10 +58,14 @@ public class MainActivity extends QtActivity {
+     private boolean serviceStarted = false;
      private boolean inFullScreen = false;
      private DonationDialog mDonationDialog = null;
- 
++    private static volatile int sSafeInsetTop = 0;
++    private static volatile int sSafeInsetBottom = 0;
++    private static volatile int sSafeInsetLeft = 0;
++    private static volatile int sSafeInsetRight = 0;
++
++    public static int getSafeInsetTopPx() { return sSafeInsetTop; }
++    public static int getSafeInsetBottomPx() { return sSafeInsetBottom; }
++    public static int getSafeInsetLeftPx() { return sSafeInsetLeft; }
++    public static int getSafeInsetRightPx() { return sSafeInsetRight; }
++
 +    public static MainActivity getInstance() {
 +        return sInstance;
 +    }
-+
+ 
      @Override
      @SuppressLint("MissingSuperCall")
      public void onCreate(Bundle savedInstanceState) {
@@ -1180,7 +1190,7 @@ index 1675ac9..9119460 100644
  
          // we have to do this before loading main()
          Intent i = getIntent();
-@@ -62,6 +73,7 @@ public class MainActivity extends QtActivity {
+@@ -62,6 +83,7 @@ public class MainActivity extends QtActivity {
          if (uri != null) {
              // this will be passed as a command line argument to main()
              i.putExtra("applicationArguments", uri);
@@ -1188,24 +1198,15 @@ index 1675ac9..9119460 100644
          }
  
          SDLAudioManager.initialize();
-@@ -69,6 +81,16 @@ public class MainActivity extends QtActivity {
+@@ -69,6 +91,7 @@ public class MainActivity extends QtActivity {
          SDLAudioManager.nativeSetupJNI();
  
          super.onCreate(savedInstanceState);
-+        if (getWindow() != null) {
-+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-+                WindowManager.LayoutParams lp = getWindow().getAttributes();
-+                lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_NEVER;
-+                getWindow().setAttributes(lp);
-+            }
-+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-+                getWindow().setDecorFitsSystemWindows(true);
-+            }
-+        }
++        installCutoutInsetsListener();
          Log.i(TAG, "TouchSlop: " + ViewConfiguration.get(this).getScaledTouchSlop());
          Log.i(TAG, "LibsLoaded");
          haveLibsLoaded = true;
-@@ -166,6 +188,9 @@ public class MainActivity extends QtActivity {
+@@ -166,6 +189,9 @@ public class MainActivity extends QtActivity {
  
          Log.i(TAG, "[onDestroy]");
          startServiceGeneric(DocumentSaverService.KILL_PROCESS);
@@ -1215,7 +1216,7 @@ index 1675ac9..9119460 100644
  
          super.onDestroy();
      }
-@@ -186,13 +211,6 @@ public class MainActivity extends QtActivity {
+@@ -186,13 +212,6 @@ public class MainActivity extends QtActivity {
  
      @Override
      public boolean onGenericMotionEvent(MotionEvent event) {
@@ -1229,15 +1230,89 @@ index 1675ac9..9119460 100644
          return super.onGenericMotionEvent(event);
      }
  
-@@ -213,9 +231,54 @@ public class MainActivity extends QtActivity {
+@@ -213,9 +232,129 @@ public class MainActivity extends QtActivity {
          }
      }
  
++    private void installCutoutInsetsListener() {
++        if (getWindow() == null) {
++            return;
++        }
++        final View decor = getWindow().getDecorView();
++        final View content = findViewById(android.R.id.content);
++        if (decor != null) {
++            decor.setBackgroundColor(android.graphics.Color.BLACK);
++        }
++        if (content != null) {
++            content.setBackgroundColor(android.graphics.Color.BLACK);
++            // Attach to android.R.id.content (QtActivity overwrites decorView's listener!)
++            content.setOnApplyWindowInsetsListener((v, insets) -> {
++                applyWindowInsets(insets);
++                return v.onApplyWindowInsets(insets);
++            });
++            content.post(this::applyCutoutInsetsNow);
++        }
++    }
++
++    private void applyCutoutInsetsNow() {
++        if (getWindow() == null) {
++            return;
++        }
++        View decor = getWindow().getDecorView();
++        if (decor != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
++            WindowInsets insets = decor.getRootWindowInsets();
++            if (insets != null) {
++                applyWindowInsets(insets);
++            }
++        }
++    }
++
++    private void applyWindowInsets(WindowInsets insets) {
++        if (insets == null) {
++            return;
++        }
++        int left = 0, top = 0, right = 0, bottom = 0;
++        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
++            android.graphics.Insets cutout = insets.getInsets(WindowInsets.Type.displayCutout());
++            android.graphics.Insets sysBars = insets.getInsetsIgnoringVisibility(
++                WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
++            // Whenever a display cutout is present on an edge, reserve at least the full cutout/status-bar band
++            top = (cutout.top > 0) ? Math.max(cutout.top, sysBars.top) : 0;
++            left = cutout.left;
++            right = cutout.right;
++            bottom = (cutout.bottom > 0) ? Math.max(cutout.bottom, sysBars.bottom) : 0;
++        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
++            DisplayCutout dc = insets.getDisplayCutout();
++            if (dc != null) {
++                left = dc.getSafeInsetLeft();
++                top = dc.getSafeInsetTop();
++                right = dc.getSafeInsetRight();
++                bottom = dc.getSafeInsetBottom();
++            }
++        }
++        sSafeInsetLeft = left;
++        sSafeInsetTop = top;
++        sSafeInsetRight = right;
++        sSafeInsetBottom = bottom;
++        View rootContent = findViewById(android.R.id.content);
++        if (rootContent != null
++            && (rootContent.getPaddingLeft() != left
++                || rootContent.getPaddingTop() != top
++                || rootContent.getPaddingRight() != right
++                || rootContent.getPaddingBottom() != bottom)) {
++            rootContent.setBackgroundColor(android.graphics.Color.BLACK);
++            rootContent.setPadding(left, top, right, bottom);
++            rootContent.requestLayout();
++            Log.i(TAG, "Applied display cutout safe padding: L=" + left + " T=" + top + " R=" + right + " B=" + bottom);
++        }
++    }
++
 +    private void setFullScreenCompat(boolean fullScreen) {
 +        if (getWindow() == null) {
 +            return;
 +        }
-+        // Crop the app viewport strictly below the front-facing camera cutout & inside safe system area
++        // On Android 9-14 request cutout avoidance; on Android 15-16 (API 35/36) edge-to-edge is mandatory
++        // and handled via installCutoutInsetsListener() padding android.R.id.content below the cutout.
 +        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
 +            WindowManager.LayoutParams lp = getWindow().getAttributes();
 +            if (lp.layoutInDisplayCutoutMode != WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_NEVER) {
@@ -1246,9 +1321,6 @@ index 1675ac9..9119460 100644
 +            }
 +        }
 +        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-+            // Keep decor fitting system windows so Android letterboxes the camera cutout in black
-+            // instead of extending the canvas/HUD behind the camera punch-hole or system bars.
-+            getWindow().setDecorFitsSystemWindows(true);
 +            getWindow().setStatusBarColor(android.graphics.Color.BLACK);
 +            getWindow().setNavigationBarColor(android.graphics.Color.BLACK);
 +            WindowInsetsController controller = getWindow().getInsetsController();
@@ -1259,6 +1331,10 @@ index 1675ac9..9119460 100644
 +                } else {
 +                    controller.show(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
 +                }
++            }
++            View decor = getWindow().getDecorView();
++            if (decor != null) {
++                decor.post(this::applyCutoutInsetsNow);
 +            }
 +        } else {
 +            View decor = getWindow().getDecorView();
@@ -1285,7 +1361,7 @@ index 1675ac9..9119460 100644
              inFullScreen = fullScreen;
          } catch (Exception | UnsatisfiedLinkError e) {
              Log.e(TAG, "Failed to set fullscreen " + fullScreen, e);
-@@ -224,7 +287,11 @@ public class MainActivity extends QtActivity {
+@@ -224,7 +363,11 @@ public class MainActivity extends QtActivity {
  
      public static int getLongPressTimeout() {
          try {
@@ -1298,7 +1374,7 @@ index 1675ac9..9119460 100644
          } catch (Exception|UnsatisfiedLinkError e) {
              Log.e(TAG, "Exception getting long press timeout", e);
              return 500;
-@@ -249,7 +316,7 @@ public class MainActivity extends QtActivity {
+@@ -249,7 +392,7 @@ public class MainActivity extends QtActivity {
  
      public static boolean canHideTouchAndStylusCursors() {
          try {
@@ -1307,7 +1383,7 @@ index 1675ac9..9119460 100644
              Method method = clazz.getDeclaredMethod("setHideTouchAndStylusCursors", boolean.class);
              return Modifier.isStatic(method.getModifiers());
          } catch (Exception e) {
-@@ -260,7 +327,7 @@ public class MainActivity extends QtActivity {
+@@ -260,7 +403,7 @@ public class MainActivity extends QtActivity {
  
      public static void setHideTouchAndStylusCursors(boolean hide) {
          try {
@@ -1316,7 +1392,7 @@ index 1675ac9..9119460 100644
              Method method = clazz.getDeclaredMethod("setHideTouchAndStylusCursors", boolean.class);
              method.invoke(null, hide);
          } catch (Exception e) {
-@@ -313,7 +380,7 @@ public class MainActivity extends QtActivity {
+@@ -313,7 +456,7 @@ public class MainActivity extends QtActivity {
                      activity.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(uri)));
                  } catch (Exception e) {
                      Log.e(TAG, "Failed to open subscription management", e);
@@ -1325,7 +1401,7 @@ index 1675ac9..9119460 100644
                  }
              });
          });
-@@ -323,11 +390,11 @@ public class MainActivity extends QtActivity {
+@@ -323,11 +466,11 @@ public class MainActivity extends QtActivity {
      public static void showDonationDialog(boolean splash, byte[] splashBytes, String splashArtist, String splashVersion) {
          Log.d(TAG, "showDonationDialog");
          try {
@@ -1341,7 +1417,7 @@ index 1675ac9..9119460 100644
              }
          } catch (Exception e) {
              Log.e(TAG, "Exception dispatching donation dialog", e);
-@@ -335,7 +402,7 @@ public class MainActivity extends QtActivity {
+@@ -335,7 +478,7 @@ public class MainActivity extends QtActivity {
      }
  
      private void showDonationDialogInternal(boolean splash, byte[] splashBytes, String splashArtist, String splashVersion) {
@@ -1350,7 +1426,7 @@ index 1675ac9..9119460 100644
              if (mDonationDialog == null) {
                  try {
                      mDonationDialog = new DonationDialog(MainActivity.this, splash);
-@@ -466,7 +533,7 @@ public class MainActivity extends QtActivity {
+@@ -466,7 +609,7 @@ public class MainActivity extends QtActivity {
          if (mDonationDialog == null) {
              Log.d(TAG, "Donation dialog not set, not updating it");
          } else {
@@ -1359,7 +1435,7 @@ index 1675ac9..9119460 100644
                  if (mDonationDialog == null) {
                      Log.d(TAG, "Donation dialog not set on UI thread, not updating it");
                  } else {
-@@ -478,11 +545,11 @@ public class MainActivity extends QtActivity {
+@@ -478,11 +621,11 @@ public class MainActivity extends QtActivity {
  
      public static void doWithMainActivity(Consumer<MainActivity> consumer) {
          try {
@@ -1375,7 +1451,7 @@ index 1675ac9..9119460 100644
              }
          } catch (Exception e) {
              Log.e(TAG, "Exception in doWithMainActivity", e);
-@@ -501,9 +568,39 @@ public class MainActivity extends QtActivity {
+@@ -501,9 +644,42 @@ public class MainActivity extends QtActivity {
      }
  
      public void showScalingDialog(double currentScale, double defaultScale, boolean showOnStartup, boolean canShowOnStartup) {
@@ -1389,8 +1465,11 @@ index 1675ac9..9119460 100644
 +    @Override
 +    public void onWindowFocusChanged(boolean hasFocus) {
 +        super.onWindowFocusChanged(hasFocus);
-+        if (hasFocus && inFullScreen) {
-+            setFullScreenCompat(true);
++        if (hasFocus) {
++            if (inFullScreen) {
++                setFullScreenCompat(true);
++            }
++            applyCutoutInsetsNow();
 +        }
 +    }
 +
