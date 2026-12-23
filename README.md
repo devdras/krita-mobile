@@ -1,4 +1,4 @@
-# Krita Mobile
+# Krita Touch
 
 A **Procreate / Infinite Painter-inspired mobile & tablet painting interface** built as a clean, isolated QML/C++ extension plugin (`touchstudio/`) on top of **Krita 6 (`krita/6.0`, Qt 6.8.0 + KF 6.7.0)** for Android (`arm64-v8a`) tablets and phones.
 
@@ -26,7 +26,10 @@ Switch seamlessly between **Tablet UI** and full **Desktop UI** from anywhere (G
 
 ## Highlights
 
-- **Canvas-First Floating HUD:** Unified draggable top bar (`Menu | Tools` on the left; `Brush | Smudge | Eraser | Fill | Eyedropper | Size | Opacity | Layers | Color` on the right) and a compact draggable bottom-left `Undo | Redo | Radial` pill — keeping both canvas edges free.
+- **Movable Floating Dock (`Top` / `Left` / `Right`):** Drag the dock grip or use `Menu → Prefs → Toolbar Dock Position` to place the toolbar horizontally at top or vertically on the left/right edge for phones, tablets, and left/right-handed artists.
+- **Undo / Redo & Undo History Selector:** Compact draggable undo pill with a History selector popover to jump directly to any action in Krita's undo stack.
+- **Automated UI Test Suite:** Run `./scripts/run-ui-tests.sh` (see `docs/TEST_SUITE.md`) on the Android emulator after changes to verify Tablet Landscape, Phone Portrait, and Phone Landscape workflows.
+- **Changelog:** See `CHANGELOG.md` (and GitHub Release notes).
 - **Symmetry, Guides & Studio Tools:** Horizontal/Vertical Mirror axes, Radial Symmetry (Multibrush), Assistants & Perspective Guides, Wrap-Around Pattern Mode, Selection (`Freehand / Rect / Ellipse / Auto / Feather`), Transform (all 6 native modes: `Free / Persp / Warp / Cage / Liquify / Mesh`), Crop, Reference Images, and Text.
 - **Native Krita Tool Options Drawer:** Toggle Krita's full native `Tool Options` panel (`sharedtooldocker`) right inside Tablet Mode for deep controls (Fill threshold/close gaps, Multibrush axes, Assistant types, Reference loading, Text formatting).
 - **Brush Library & Favorites:** Real Krita brush thumbnails, category filtering, search, persistent `★ Favorites`, Brush Smoothing/Stabilizer (`Off | Basic | Weighted | Stabilizer`), Flow, and 1-tap full Brush Editor.

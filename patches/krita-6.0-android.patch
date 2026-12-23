@@ -589,20 +589,28 @@ index 6024802..c825778 100644
          int maxDelayMs = qApp->styleHints()->mousePressAndHoldInterval();
  #endif
 diff --git a/packaging/android/apk/AndroidManifest.xml b/packaging/android/apk/AndroidManifest.xml
-index 553aff4..480e596 100644
+index 553aff4..9d2e535 100644
 --- a/packaging/android/apk/AndroidManifest.xml
 +++ b/packaging/android/apk/AndroidManifest.xml
-@@ -4,8 +4,8 @@
+@@ -4,15 +4,15 @@
      <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
  
      <application android:hardwareAccelerated="true"
 -                 android:name="org.qtproject.qt5.android.bindings.QtApplication"
 -                 android:label="Krita"
 +                 android:name="org.qtproject.qt.android.bindings.QtApplication"
-+                 android:label="Krita Mobile"
++                 android:label="Krita Touch"
                   android:icon="@mipmap/ic_launcher"
                   android:roundIcon="@mipmap/ic_launcher_round"
                   android:hasFragileUserData="true" >
+ 
+         <activity android:configChanges="orientation|uiMode|screenLayout|screenSize|smallestScreenSize|layoutDirection|locale|fontScale|keyboard|keyboardHidden|navigation|mcc|mnc|density"
+                   android:name="org.krita.android.MainActivity"
+-                  android:label="Krita"
++                  android:label="Krita Touch"
+                   android:screenOrientation="unspecified"
+                   android:resizeableActivity="true"
+                   android:theme="@style/DefaultTheme"
 @@ -107,37 +107,14 @@
  
  
@@ -691,6 +699,19 @@ index 56ed9ac..405267a 100644
      implementation 'com.android.billingclient:billing:9.0.0'
      implementation 'androidx.annotation:annotation:1.10.0'
      implementation files("libs/SDL2Android.jar")
+diff --git a/packaging/android/apk/flavors/debug/AndroidManifest.xml b/packaging/android/apk/flavors/debug/AndroidManifest.xml
+index 30cc95d..2893c7f 100644
+--- a/packaging/android/apk/flavors/debug/AndroidManifest.xml
++++ b/packaging/android/apk/flavors/debug/AndroidManifest.xml
+@@ -7,7 +7,7 @@
+         <activity
+             android:name="org.krita.android.MainActivity"
+             tools:replace="android:label"
+-            android:label="Krita Debug" />
++            android:label="Krita Touch" />
+     </application>
+ 
+ </manifest>
 diff --git a/packaging/android/apk/proguard-rules.pro b/packaging/android/apk/proguard-rules.pro
 index 91e3b04..27533e9 100644
 --- a/packaging/android/apk/proguard-rules.pro
@@ -703,6 +724,47 @@ index 91e3b04..27533e9 100644
 +-keep class org.qtproject.qt.android.** { *; }
  -keep class org.krita.android.** { *; }
  -keep class org.libsdl.app.** { *; }
+diff --git a/packaging/android/apk/res/drawable/splash_launch.xml b/packaging/android/apk/res/drawable/splash_launch.xml
+new file mode 100644
+index 0000000..16a5fac
+--- /dev/null
++++ b/packaging/android/apk/res/drawable/splash_launch.xml
+@@ -0,0 +1,9 @@
++<?xml version="1.0" encoding="utf-8"?>
++<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
++    <item android:drawable="@color/splash_bg" />
++    <item
++        android:width="112dp"
++        android:height="112dp"
++        android:gravity="center"
++        android:drawable="@mipmap/ic_launcher_round" />
++</layer-list>
+diff --git a/packaging/android/apk/res/values/colors.xml b/packaging/android/apk/res/values/colors.xml
+new file mode 100644
+index 0000000..f139385
+--- /dev/null
++++ b/packaging/android/apk/res/values/colors.xml
+@@ -0,0 +1,4 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++    <color name="splash_bg">#111116</color>
++</resources>
+diff --git a/packaging/android/apk/res/values/styles.xml b/packaging/android/apk/res/values/styles.xml
+index 87f7a0b..8704c53 100644
+--- a/packaging/android/apk/res/values/styles.xml
++++ b/packaging/android/apk/res/values/styles.xml
+@@ -1,8 +1,9 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources>
+     <style name="DefaultTheme" parent="android:Theme.Material">
+-        <item name="android:windowBackground">@android:color/black</item>
+-        <!-- TODO: remove after updating to anroid-36 and uptating to Qt6 -->
++        <item name="android:windowBackground">@drawable/splash_launch</item>
++        <item name="android:windowSplashScreenBackground">@color/splash_bg</item>
++        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher_round</item>
+         <item name="android:windowOptOutEdgeToEdgeEnforcement">true</item>
+     </style>
+ </resources>
 diff --git a/packaging/android/apk/src/org/krita/android/ConfigsManager.java b/packaging/android/apk/src/org/krita/android/ConfigsManager.java
 index d41fe41..db2c8f4 100644
 --- a/packaging/android/apk/src/org/krita/android/ConfigsManager.java

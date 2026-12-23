@@ -5,13 +5,14 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 REPO="devdras/krita-mobile"
 GH_USER="devdras"
 APP_VERSION="${1:-$(cat "${ROOT_DIR}/VERSION" | tr -d '[:space:]')}"
-APK_FILE="${ROOT_DIR}/dist/krita-mobile-${APP_VERSION}.apk"
+shift || true
+APK_FILE="${ROOT_DIR}/dist/krita-touch-${APP_VERSION}.apk"
 
 if [[ ! -f "${APK_FILE}" ]]; then
     if [[ -f "${ROOT_DIR}/dist/latest.apk" ]]; then
         cp -f "${ROOT_DIR}/dist/latest.apk" "${APK_FILE}"
     else
-        echo "ERROR: ${APK_FILE} not found. Run ./scripts/build-apk.sh all first." >&2
+        echo "ERROR: ${APK_FILE} not found. Run ./scripts/build-apk-qt6.sh all first." >&2
         exit 1
     fi
 fi
@@ -27,7 +28,31 @@ if [[ -z "${PERSONAL_TOKEN}" ]]; then
 fi
 
 echo "==> Publishing ${APK_FILE} to https://github.com/${REPO}/releases/tag/${APP_VERSION}"
-GH_TOKEN="${PERSONAL_TOKEN}" gh release create "${APP_VERSION}" "${APK_FILE}" \
-    --repo "${REPO}" \
-    --title "Krita Mobile ${APP_VERSION}" \
-    --generate-notes
+if [[ $# -gt 0 ]]; then
+    GH_TOKEN="${PERSONAL_TOKEN}" gh release create "${APP_VERSION}" "${APK_FILE}" \
+        --repo "${REPO}" \
+        --title "Krita Touch ${APP_VERSION}" \
+        "$@"
+elif [[ -f "${ROOT_DIR}/CHANGELOG.md" ]]; then
+    NOTES="$(awk -v ver="${APP_VERSION}" '
+        $0 ~ "^## " ver "([[:space:]]|$)" { found=1; print; next }
+        found && /^## / { exit }
+        found { print }
+    ' "${ROOT_DIR}/CHANGELOG.md")"
+    if [[ -n "${NOTES}" ]]; then
+        GH_TOKEN="${PERSONAL_TOKEN}" gh release create "${APP_VERSION}" "${APK_FILE}" \
+            --repo "${REPO}" \
+            --title "Krita Touch ${APP_VERSION}" \
+            --notes "${NOTES}"
+    else
+        GH_TOKEN="${PERSONAL_TOKEN}" gh release create "${APP_VERSION}" "${APK_FILE}" \
+            --repo "${REPO}" \
+            --title "Krita Touch ${APP_VERSION}" \
+            --generate-notes
+    fi
+else
+    GH_TOKEN="${PERSONAL_TOKEN}" gh release create "${APP_VERSION}" "${APK_FILE}" \
+        --repo "${REPO}" \
+        --title "Krita Touch ${APP_VERSION}" \
+        --generate-notes
+fi

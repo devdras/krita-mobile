@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2026 Krita Mobile Touch Studio Contributors
+ * SPDX-FileCopyrightText: 2026 Krita Touch Contributors
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
@@ -11,8 +11,9 @@ Item {
     id: root
     anchors.fill: parent
 
-    readonly property bool compact: root.width < 680
-    readonly property bool ultraCompact: root.width < 460
+    readonly property bool isVertical: touchStudio.dockEdge === "left" || touchStudio.dockEdge === "right"
+    readonly property bool compact: !isVertical && root.width < 680
+    readonly property bool ultraCompact: !isVertical && root.width < 460
     readonly property color barBg: "#EB17171F"
     readonly property color barBorder: "#33FFFFFF"
     readonly property color accentColor: "#3D8BFF"
@@ -27,11 +28,14 @@ Item {
         property bool hideLabel: false
         signal clicked()
 
-        readonly property bool showText: !iconOnly && !hideLabel && label.length > 0
-        implicitWidth: showText
-                       ? Math.max(root.ultraCompact ? 34 : 42, contentRow.implicitWidth + (root.ultraCompact ? 10 : 16))
-                       : (root.ultraCompact ? 32 : 38)
-        implicitHeight: root.ultraCompact ? 34 : 38
+        readonly property bool showText: !root.isVertical && !iconOnly && !hideLabel && label.length > 0
+        readonly property bool showVerticalBadge: root.isVertical && iconName.length === 0 && label.length > 0
+        implicitWidth: root.isVertical
+                       ? 42
+                       : (showText
+                          ? Math.max(root.ultraCompact ? 34 : 42, contentRow.implicitWidth + (root.ultraCompact ? 10 : 16))
+                          : (root.ultraCompact ? 32 : 38))
+        implicitHeight: root.isVertical ? 38 : (root.ultraCompact ? 34 : 38)
         radius: root.ultraCompact ? 8 : 10
         color: area.pressed ? "#44FFFFFF" : (active ? root.activeBg : "transparent")
         border.width: active ? 1 : 0
@@ -53,10 +57,10 @@ Item {
                 smooth: true
             }
             Text {
-                visible: btn.showText
+                visible: btn.showText || btn.showVerticalBadge
                 text: btn.label
                 color: btn.active ? "#FFFFFF" : "#EAEAF0"
-                font.pixelSize: root.ultraCompact ? 10 : 12
+                font.pixelSize: (root.ultraCompact || root.isVertical) ? 10 : 12
                 font.weight: btn.active ? Font.DemiBold : Font.Medium
             }
         }
@@ -68,7 +72,6 @@ Item {
         }
     }
 
-    // Single Unified Floating Top Bar (Responsive for Phones, Small Tablets & Large Tablets)
     Rectangle {
         anchors.fill: parent
         radius: root.ultraCompact ? 12 : 15
@@ -76,37 +79,45 @@ Item {
         border.width: 1
         border.color: root.barBorder
 
+        // ============================================================
+        // HORIZONTAL TOP DOCK (dockEdge === "top")
+        // ============================================================
         RowLayout {
+            visible: !root.isVertical
             anchors.fill: parent
             anchors.leftMargin: root.ultraCompact ? 5 : 8
             anchors.rightMargin: root.ultraCompact ? 5 : 8
             spacing: root.ultraCompact ? 2 : 4
 
-            // Vertical drag grip to move Top Bar up/down (hidden on narrow phones to save space)
+            // Drag grip: slide vertically OR drag to Left/Right edge to dock on side!
             Item {
-                visible: !root.ultraCompact
-                implicitWidth: 20
+                implicitWidth: root.ultraCompact ? 16 : 20
                 implicitHeight: 38
                 Image {
                     anchors.centerIn: parent
-                    width: 15; height: 11; sourceSize: Qt.size(30, 22)
+                    width: 14; height: 10; sourceSize: Qt.size(28, 20)
                     source: "image://touchstudio/icon/grip/8E8EA4"
                 }
                 MouseArea {
                     anchors.fill: parent
                     preventStealing: true
+                    property real startX: 0
                     property real lastY: 0
-                    onPressed: lastY = mouse.y
+                    onPressed: { startX = mouse.x; lastY = mouse.y }
                     onPositionChanged: {
                         if (pressed) {
                             var dy = Math.round(mouse.y - lastY)
                             if (Math.abs(dy) >= 2) touchStudio.moveTopBar(dy)
                         }
                     }
+                    onReleased: {
+                        var dx = mouse.x - startX
+                        if (dx < -70) touchStudio.dockEdge = "left"
+                        else if (dx > 70) touchStudio.dockEdge = "right"
+                    }
                 }
             }
 
-            // LEFT GROUP: Menu + Studio Tools/Effects
             HudButton {
                 iconName: "menu"
                 label: "Menu"
@@ -126,10 +137,8 @@ Item {
                 onClicked: touchStudio.toggleToolsPanel()
             }
 
-            // Center spacer pushing tool groups cleanly to left & right edges
             Item { Layout.fillWidth: true }
 
-            // RIGHT GROUP: Brushes, Size/Opacity popdowns, Layers, Color
             HudButton {
                 iconName: "brush"
                 label: "Brush"
@@ -149,7 +158,6 @@ Item {
                 active: touchStudio.activeTool === "eraser"
                 onClicked: touchStudio.selectEraser()
             }
-            // On narrow phones (< 460dp), Fill & Eyedropper live in ToolsPopover so TopBar never clips!
             HudButton {
                 visible: !root.ultraCompact
                 iconName: "fill"
@@ -167,15 +175,12 @@ Item {
 
             Rectangle { visible: !root.ultraCompact; width: 1; height: 20; color: "#22FFFFFF" }
 
-            // Brush Size Popdown Button
             HudButton {
                 iconName: root.ultraCompact ? "" : "size"
                 label: Math.round(touchStudio.brushSize) + (root.ultraCompact ? "" : "px")
                 active: touchStudio.activePopover === "size"
                 onClicked: touchStudio.toggleSizePopover()
             }
-
-            // Brush Opacity Popdown Button
             HudButton {
                 iconName: root.ultraCompact ? "" : "opacity"
                 label: Math.round(touchStudio.brushOpacity * 100) + "%"
@@ -193,7 +198,6 @@ Item {
                 onClicked: touchStudio.toggleLayersPanel()
             }
 
-            // Color Dot Swatch
             Item {
                 implicitWidth: root.ultraCompact ? 32 : 40
                 implicitHeight: root.ultraCompact ? 34 : 38
@@ -202,16 +206,156 @@ Item {
                     anchors.centerIn: parent
                     width: root.ultraCompact ? 24 : 28
                     height: root.ultraCompact ? 24 : 28
-                    radius: width / 2
+                    radius: root.ultraCompact ? 12 : 14
                     color: touchStudio.foregroundColor
                     border.width: 2.5
-                    border.color: (colorArea.pressed || touchStudio.activePopover === "color") ? root.accentColor : "#EAEAF0"
+                    border.color: touchStudio.activePopover === "color" ? root.accentColor : "#E8E8F0"
                 }
 
                 MouseArea {
-                    id: colorArea
                     anchors.fill: parent
                     onClicked: touchStudio.toggleColorPanel()
+                }
+            }
+        }
+
+        // ============================================================
+        // VERTICAL SIDE DOCK (dockEdge === "left" || "right")
+        // ============================================================
+        Flickable {
+            visible: root.isVertical
+            anchors.fill: parent
+            anchors.topMargin: 6
+            anchors.bottomMargin: 6
+            contentWidth: width
+            contentHeight: vCol.implicitHeight
+            clip: true
+            boundsBehavior: Flickable.DragOverBounds
+
+            ColumnLayout {
+                id: vCol
+                width: parent.width
+                spacing: 4
+
+                // Drag grip: drag up -> Top Dock, drag across -> opposite Side Dock!
+                Item {
+                    Layout.alignment: Qt.AlignHCenter
+                    implicitWidth: 38
+                    implicitHeight: 22
+                    Image {
+                        anchors.centerIn: parent
+                        width: 14; height: 10; sourceSize: Qt.size(28, 20)
+                        source: "image://touchstudio/icon/grip/8E8EA4"
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        preventStealing: true
+                        property real startX: 0
+                        property real startY: 0
+                        onPressed: { startX = mouse.x; startY = mouse.y }
+                        onReleased: {
+                            var dx = mouse.x - startX
+                            var dy = mouse.y - startY
+                            if (Math.abs(dx) > 70) {
+                                touchStudio.dockEdge = (dx > 0) ? "right" : "left"
+                            } else if (dy < -40 || dy > 70) {
+                                touchStudio.dockEdge = "top"
+                            }
+                        }
+                    }
+                }
+
+                HudButton {
+                    Layout.alignment: Qt.AlignHCenter
+                    iconName: "menu"
+                    active: touchStudio.wrenchOpen
+                    onClicked: touchStudio.wrenchOpen = !touchStudio.wrenchOpen
+                }
+                HudButton {
+                    Layout.alignment: Qt.AlignHCenter
+                    iconName: "tools"
+                    active: touchStudio.activePopover === "tools"
+                            || touchStudio.activePopover === "adjustments"
+                            || touchStudio.mirrorHorizontal
+                            || touchStudio.mirrorVertical
+                            || touchStudio.wrapAroundMode
+                    onClicked: touchStudio.toggleToolsPanel()
+                }
+
+                Rectangle { Layout.alignment: Qt.AlignHCenter; width: 24; height: 1; color: "#22FFFFFF" }
+
+                HudButton {
+                    Layout.alignment: Qt.AlignHCenter
+                    iconName: "brush"
+                    active: touchStudio.activeTool === "brush" || touchStudio.activePopover === "brushes"
+                    onClicked: touchStudio.selectBrush()
+                }
+                HudButton {
+                    Layout.alignment: Qt.AlignHCenter
+                    iconName: "smudge"
+                    active: touchStudio.activeTool === "smudge"
+                    onClicked: touchStudio.selectSmudge()
+                }
+                HudButton {
+                    Layout.alignment: Qt.AlignHCenter
+                    iconName: "eraser"
+                    active: touchStudio.activeTool === "eraser"
+                    onClicked: touchStudio.selectEraser()
+                }
+                HudButton {
+                    Layout.alignment: Qt.AlignHCenter
+                    iconName: "fill"
+                    active: touchStudio.activeTool === "fill"
+                    onClicked: touchStudio.selectFillTool()
+                }
+                HudButton {
+                    Layout.alignment: Qt.AlignHCenter
+                    iconName: "eyedropper"
+                    active: touchStudio.activeTool === "eyedropper"
+                    onClicked: touchStudio.selectEyedropper()
+                }
+
+                Rectangle { Layout.alignment: Qt.AlignHCenter; width: 24; height: 1; color: "#22FFFFFF" }
+
+                HudButton {
+                    Layout.alignment: Qt.AlignHCenter
+                    label: Math.round(touchStudio.brushSize) + "px"
+                    active: touchStudio.activePopover === "size"
+                    onClicked: touchStudio.toggleSizePopover()
+                }
+                HudButton {
+                    Layout.alignment: Qt.AlignHCenter
+                    label: Math.round(touchStudio.brushOpacity * 100) + "%"
+                    active: touchStudio.activePopover === "opacity"
+                    onClicked: touchStudio.toggleOpacityPopover()
+                }
+
+                Rectangle { Layout.alignment: Qt.AlignHCenter; width: 24; height: 1; color: "#22FFFFFF" }
+
+                HudButton {
+                    Layout.alignment: Qt.AlignHCenter
+                    iconName: "layers"
+                    active: touchStudio.activePopover === "layers"
+                    onClicked: touchStudio.toggleLayersPanel()
+                }
+
+                Item {
+                    Layout.alignment: Qt.AlignHCenter
+                    implicitWidth: 42
+                    implicitHeight: 40
+
+                    Rectangle {
+                        anchors.centerIn: parent
+                        width: 28; height: 28; radius: 14
+                        color: touchStudio.foregroundColor
+                        border.width: 2.5
+                        border.color: touchStudio.activePopover === "color" ? root.accentColor : "#E8E8F0"
+                    }
+
+                    MouseArea {
+                        anchors.fill: parent
+                        onClicked: touchStudio.toggleColorPanel()
+                    }
                 }
             }
         }

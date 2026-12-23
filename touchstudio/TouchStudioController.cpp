@@ -58,6 +58,7 @@
 #include <kis_node_manager.h>
 #include <kis_paint_layer.h>
 #include <kis_paintop_preset.h>
+#include <kundo2stack.h>
 
 namespace {
 constexpr qreal kMinBrushPx = 1.0;
@@ -157,6 +158,12 @@ void TouchStudioController::loadConfig()
     m_sideBarOffsetX = cfg.readEntry(QStringLiteral("SideBarOffsetX"), 0);
     m_sideBarOffsetY = cfg.readEntry(QStringLiteral("SideBarOffsetY"), 0);
     m_topBarOffsetY = cfg.readEntry(QStringLiteral("TopBarOffsetY"), 0);
+    m_dockEdge = cfg.readEntry(QStringLiteral("DockEdge"), QStringLiteral("top"));
+    if (m_dockEdge != QStringLiteral("top")
+        && m_dockEdge != QStringLiteral("left")
+        && m_dockEdge != QStringLiteral("right")) {
+        m_dockEdge = QStringLiteral("top");
+    }
     m_favoriteBrushes = cfg.readEntry(QStringLiteral("FavoriteBrushes"), QStringList());
 
     // Load custom palettes (JSON array of { name, colors: ["#RRGGBB", ...] })
@@ -205,6 +212,7 @@ void TouchStudioController::saveConfig() const
     cfg.writeEntry(QStringLiteral("SideBarOffsetX"), m_sideBarOffsetX);
     cfg.writeEntry(QStringLiteral("SideBarOffsetY"), m_sideBarOffsetY);
     cfg.writeEntry(QStringLiteral("TopBarOffsetY"), m_topBarOffsetY);
+    cfg.writeEntry(QStringLiteral("DockEdge"), m_dockEdge);
     cfg.writeEntry(QStringLiteral("FavoriteBrushes"), m_favoriteBrushes);
     cfg.writeEntry(QStringLiteral("ActivePaletteIndex"), m_activePaletteIndex);
 
@@ -664,6 +672,77 @@ void TouchStudioController::toggleToolsPanel() { togglePopover(QStringLiteral("t
 void TouchStudioController::toggleSizePopover() { togglePopover(QStringLiteral("size")); }
 void TouchStudioController::toggleOpacityPopover() { togglePopover(QStringLiteral("opacity")); }
 void TouchStudioController::toggleRadialMenu() { togglePopover(QStringLiteral("radial")); }
+void TouchStudioController::toggleUndoHistoryPopover()
+{
+    refreshUndoHistory();
+    togglePopover(QStringLiteral("history"));
+}
+
+void TouchStudioController::reconnectUndoSignals()
+{
+    if (m_undoIdxConn) {
+        QObject::disconnect(m_undoIdxConn);
+    }
+    if (m_undoCleanConn) {
+        QObject::disconnect(m_undoCleanConn);
+    }
+    KisDocument *doc = m_viewManager ? m_viewManager->document() : nullptr;
+    KUndo2Stack *stack = doc ? doc->undoStack() : nullptr;
+    if (stack) {
+        m_undoIdxConn = connect(stack, &KUndo2Stack::indexChanged,
+                                this, [this](int) { refreshUndoHistory(); });
+        m_undoCleanConn = connect(stack, &KUndo2Stack::cleanChanged,
+                                  this, [this](bool) { refreshUndoHistory(); });
+    }
+}
+
+void TouchStudioController::refreshUndoHistory()
+{
+    reconnectUndoSignals();
+    m_undoHistory.clear();
+    m_undoIndex = 0;
+
+    KisDocument *doc = m_viewManager ? m_viewManager->document() : nullptr;
+    KUndo2Stack *stack = doc ? doc->undoStack() : nullptr;
+    if (stack) {
+        const int count = stack->count();
+        m_undoIndex = stack->index();
+        // Newest action at top so user can tap straight to any recent step
+        for (int i = count; i >= 1; --i) {
+            QVariantMap entry;
+            QString label = stack->text(i - 1);
+            if (label.isEmpty()) {
+                label = QStringLiteral("Action %1").arg(i);
+            }
+            entry.insert(QStringLiteral("index"), i);
+            entry.insert(QStringLiteral("text"), label);
+            entry.insert(QStringLiteral("isCurrent"), i == m_undoIndex);
+            entry.insert(QStringLiteral("isUndone"), i > m_undoIndex);
+            m_undoHistory.append(entry);
+        }
+        QVariantMap initEntry;
+        initEntry.insert(QStringLiteral("index"), 0);
+        initEntry.insert(QStringLiteral("text"), QStringLiteral("Initial Canvas"));
+        initEntry.insert(QStringLiteral("isCurrent"), m_undoIndex == 0);
+        initEntry.insert(QStringLiteral("isUndone"), false);
+        m_undoHistory.append(initEntry);
+    }
+    Q_EMIT undoHistoryChanged();
+}
+
+void TouchStudioController::setUndoIndex(int idx)
+{
+    KisDocument *doc = m_viewManager ? m_viewManager->document() : nullptr;
+    KUndo2Stack *stack = doc ? doc->undoStack() : nullptr;
+    if (!stack) {
+        return;
+    }
+    const int clamped = qBound(0, idx, stack->count());
+    if (stack->index() != clamped) {
+        stack->setIndex(clamped);
+    }
+    refreshUndoHistory();
+}
 
 void TouchStudioController::setToolOptionsVisible(bool visible)
 {
@@ -936,11 +1015,47 @@ void TouchStudioController::moveTopBar(int dy)
     Q_EMIT toolbarLayoutChanged();
 }
 
+void TouchStudioController::setDockEdge(const QString &edge)
+{
+    QString normalized = edge.trimmed().toLower();
+    if (normalized != QStringLiteral("top")
+        && normalized != QStringLiteral("left")
+        && normalized != QStringLiteral("right")) {
+        normalized = QStringLiteral("top");
+    }
+    if (m_dockEdge == normalized) {
+        return;
+    }
+    m_dockEdge = normalized;
+    m_topBarOffsetY = 0;
+    saveConfig();
+    Q_EMIT toolbarLayoutChanged();
+}
+
+void TouchStudioController::snapDockFromGlobalPos(int globalX, int globalY)
+{
+    KisMainWindow *mw = m_viewManager ? m_viewManager->mainWindow() : nullptr;
+    if (!mw || mw->width() <= 0 || mw->height() <= 0) {
+        return;
+    }
+    const int W = mw->width();
+    const int H = mw->height();
+    const int edgeZone = qBound(72, W / 5, 160);
+    if (globalY < qBound(56, H / 6, 110)) {
+        setDockEdge(QStringLiteral("top"));
+    } else if (globalX < edgeZone) {
+        setDockEdge(QStringLiteral("left"));
+    } else if (globalX > W - edgeZone) {
+        setDockEdge(QStringLiteral("right"));
+    }
+}
+
 void TouchStudioController::resetToolbarLayout()
 {
     m_sideBarOffsetX = 0;
     m_sideBarOffsetY = 0;
     m_topBarOffsetY = 0;
+    m_dockEdge = QStringLiteral("top");
     saveConfig();
     Q_EMIT toolbarLayoutChanged();
 }

@@ -291,6 +291,13 @@ QImage TouchStudioImageProvider::renderVectorIcon(const QString &name, const QCo
         p.drawEllipse(QPointF(12, 12), 7.5, 7.5);
         p.setBrush(color);
         p.drawEllipse(QPointF(12, 12), 2.2, 2.2);
+    } else if (name == QStringLiteral("history")) {
+        // Clock / Undo History icon
+        p.drawArc(QRectF(4.5, 4.5, 15, 15), 40 * 16, 280 * 16);
+        p.drawLine(QPointF(12, 8), QPointF(12, 12.2));
+        p.drawLine(QPointF(12, 12.2), QPointF(15.2, 14.2));
+        p.drawLine(QPointF(4.5, 7.5), QPointF(4.5, 11.2));
+        p.drawLine(QPointF(4.5, 11.2), QPointF(8.2, 11.2));
     } else if (name == QStringLiteral("tools")) {
         // Compass / Studio Tools diamond + center dot
         p.drawRoundedRect(QRectF(4, 4, 7, 7), 1.8, 1.8);

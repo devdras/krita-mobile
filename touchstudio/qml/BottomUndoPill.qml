@@ -65,7 +65,7 @@ Item {
 
             // Redo
             Rectangle {
-                implicitWidth: 38; implicitHeight: 36; radius: 9
+                implicitWidth: 36; implicitHeight: 36; radius: 9
                 color: redoArea.pressed ? "#44FFFFFF" : "transparent"
                 Image {
                     anchors.centerIn: parent
@@ -73,6 +73,18 @@ Item {
                     source: "image://touchstudio/icon/redo/EAEAF0"
                 }
                 MouseArea { id: redoArea; anchors.fill: parent; onClicked: touchStudio.triggerRedo() }
+            }
+
+            // Undo History selector (pick exact step to undo/redo to)
+            Rectangle {
+                implicitWidth: 36; implicitHeight: 36; radius: 9
+                color: histArea.pressed ? "#44FFFFFF" : (touchStudio.activePopover === "history" ? "#333D8BFF" : "transparent")
+                Image {
+                    anchors.centerIn: parent
+                    width: 18; height: 18; sourceSize: Qt.size(36, 36)
+                    source: "image://touchstudio/icon/history/" + (touchStudio.activePopover === "history" ? "3D8BFF" : "C8C8D8")
+                }
+                MouseArea { id: histArea; anchors.fill: parent; onClicked: touchStudio.toggleUndoHistoryPopover() }
             }
 
             Rectangle { width: 1; height: 20; color: "#22FFFFFF" }

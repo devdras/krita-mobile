@@ -75,7 +75,7 @@ Rectangle {
                     font.bold: true
                 }
                 Text {
-                    text: "Krita Mobile"
+                    text: "Krita Touch"
                     color: "#8E8EA2"
                     font.pixelSize: root.compact ? 11 : 13
                 }
@@ -289,19 +289,31 @@ Rectangle {
                 font.bold: true
             }
 
-            // Horizontally scrollable preset strip on phones, full 5-up row on wide tablets
-            Flickable {
+            // Butter-smooth horizontal scroll on phones (direct pointer-drag + momentum animation
+            // so Qt 6 QQuickWidget on Android never drops or stutters horizontal swipes),
+            // full 5-up even row on wide tablets.
+            Item {
+                id: presetViewport
                 Layout.fillWidth: true
-                Layout.preferredHeight: root.compact ? 74 : 82
-                contentWidth: root.compact ? presetRow.implicitWidth : width
-                contentHeight: height
+                Layout.preferredHeight: root.compact ? 76 : 84
                 clip: true
 
-                RowLayout {
+                property real scrollX: 0
+                readonly property real maxScrollX: Math.max(0, presetRow.implicitWidth - width)
+
+                NumberAnimation {
+                    id: momentumAnim
+                    target: presetViewport
+                    property: "scrollX"
+                    duration: 280
+                    easing.type: Easing.OutCubic
+                }
+
+                Row {
                     id: presetRow
-                    width: root.compact ? implicitWidth : parent.width
+                    x: -presetViewport.scrollX
                     height: parent.height
-                    spacing: root.compact ? 8 : 12
+                    spacing: root.compact ? 10 : 12
 
                     Repeater {
                         model: [
@@ -313,13 +325,12 @@ Rectangle {
                         ]
 
                         Rectangle {
-                            Layout.fillWidth: !root.compact
-                            Layout.preferredWidth: root.compact ? 148 : 160
-                            Layout.fillHeight: true
+                            width: root.compact ? 156 : Math.max(140, (presetViewport.width - presetRow.spacing * 4) / 5)
+                            height: presetViewport.height
                             radius: 14
-                            color: presetArea.pressed ? "#262634" : root.cardBg
+                            color: (presetArea.pressed && !presetArea.didDrag) ? "#262634" : root.cardBg
                             border.width: 1
-                            border.color: presetArea.pressed ? root.accent : root.cardBorder
+                            border.color: (presetArea.pressed && !presetArea.didDrag) ? root.accent : root.cardBorder
 
                             ColumnLayout {
                                 anchors.fill: parent
@@ -346,7 +357,44 @@ Rectangle {
                             MouseArea {
                                 id: presetArea
                                 anchors.fill: parent
-                                onClicked: {
+                                preventStealing: true
+                                property real pressGlobalX: 0
+                                property real startScrollX: 0
+                                property real lastGlobalX: 0
+                                property real lastVelocity: 0
+                                property bool didDrag: false
+
+                                onPressed: {
+                                    momentumAnim.stop()
+                                    var pt = mapToItem(presetViewport, mouse.x, mouse.y)
+                                    pressGlobalX = pt.x
+                                    lastGlobalX = pt.x
+                                    startScrollX = presetViewport.scrollX
+                                    lastVelocity = 0
+                                    didDrag = false
+                                }
+                                onPositionChanged: {
+                                    if (!pressed || !root.compact || presetViewport.maxScrollX <= 0) return
+                                    var pt = mapToItem(presetViewport, mouse.x, mouse.y)
+                                    var totalDx = pt.x - pressGlobalX
+                                    if (!didDrag && Math.abs(totalDx) > 8) {
+                                        didDrag = true
+                                    }
+                                    if (didDrag) {
+                                        lastVelocity = pt.x - lastGlobalX
+                                        lastGlobalX = pt.x
+                                        presetViewport.scrollX = Math.max(0, Math.min(presetViewport.maxScrollX, startScrollX - totalDx))
+                                    }
+                                }
+                                onReleased: {
+                                    if (didDrag) {
+                                        if (Math.abs(lastVelocity) > 2) {
+                                            momentumAnim.to = Math.max(0, Math.min(presetViewport.maxScrollX, presetViewport.scrollX - lastVelocity * 8))
+                                            momentumAnim.start()
+                                        }
+                                        didDrag = false
+                                        return
+                                    }
                                     if (modelData.action === "screen") {
                                         touchStudio.createScreenSizeCanvas()
                                     } else if (modelData.action === "custom") {

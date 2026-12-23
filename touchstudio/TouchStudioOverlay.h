@@ -65,6 +65,7 @@ private:
     QPointer<KisQQuickWidget> m_contextToolBar;
     QPointer<KisQQuickWidget> m_animationBar;
     QPointer<KisQQuickWidget> m_radialMenu;
+    QPointer<KisQQuickWidget> m_undoHistoryPopover;
     QPointer<KisQQuickWidget> m_restorePill;
 
     bool m_inApplyState{false};

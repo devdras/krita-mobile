@@ -89,6 +89,8 @@ TouchStudioOverlay::TouchStudioOverlay(KisViewManager *viewManager,
                 });
     }
 
+    // Apply synchronously BEFORE KisMainWindow::show() paints frame 1 so Desktop UI never flashes!
+    applyState();
     QTimer::singleShot(0, this, &TouchStudioOverlay::applyState);
     QTimer::singleShot(250, this, &TouchStudioOverlay::applyState);
 }
@@ -111,6 +113,7 @@ KisQQuickWidget *TouchStudioOverlay::createOverlayWidget(const QUrl &qmlUrl, boo
     } else {
         w->setClearColor(QColor(QStringLiteral("#111116")));
     }
+    w->setAttribute(Qt::WA_AcceptTouchEvents, true);
     w->setFocusPolicy((opaque || allowFocus) ? Qt::StrongFocus : Qt::NoFocus);
     w->engine()->addImageProvider(QStringLiteral("touchstudio"),
                                   new TouchStudioImageProvider(m_controller));
@@ -140,6 +143,7 @@ void TouchStudioOverlay::ensureWidgetsCreated()
     m_contextToolBar = createOverlayWidget(QUrl(QStringLiteral("qrc:/touchstudio/qml/ContextToolBar.qml")), false, false);
     m_animationBar = createOverlayWidget(QUrl(QStringLiteral("qrc:/touchstudio/qml/AnimationBar.qml")), false, false);
     m_radialMenu = createOverlayWidget(QUrl(QStringLiteral("qrc:/touchstudio/qml/RadialMenu.qml")), false, false);
+    m_undoHistoryPopover = createOverlayWidget(QUrl(QStringLiteral("qrc:/touchstudio/qml/UndoHistoryPopover.qml")), false, false);
     m_restorePill = createOverlayWidget(QUrl(QStringLiteral("qrc:/touchstudio/qml/RestorePill.qml")), false, false);
 }
 
@@ -158,6 +162,7 @@ QWidget *TouchStudioOverlay::activePopoverWidget() const
     if (pop == QStringLiteral("brushes")) return m_brushPopover;
     if (pop == QStringLiteral("color")) return m_colorPopover;
     if (pop == QStringLiteral("radial")) return m_radialMenu;
+    if (pop == QStringLiteral("history")) return m_undoHistoryPopover;
     return nullptr;
 }
 
@@ -165,6 +170,13 @@ bool TouchStudioOverlay::eventFilter(QObject *watched, QEvent *event)
 {
     if (watched == m_mainWindow) {
         if (event->type() == QEvent::Resize || event->type() == QEvent::Show) {
+            if (event->type() == QEvent::Show && m_controller && m_controller->touchStudioEnabled()) {
+                enforceDesktopChromeHidden();
+                if (m_galleryHome && !m_mainWindow->activeView()) {
+                    m_galleryHome->show();
+                    m_galleryHome->raise();
+                }
+            }
             updateGeometry();
         }
     }
@@ -404,6 +416,7 @@ void TouchStudioOverlay::applyState()
         m_contextToolBar->hide();
         m_animationBar->hide();
         m_radialMenu->hide();
+        m_undoHistoryPopover->hide();
         m_restorePill->hide();
         updateAndroidEdgeExclusion(QRect());
 
@@ -440,6 +453,7 @@ void TouchStudioOverlay::applyState()
         m_contextToolBar->hide();
         m_animationBar->hide();
         m_radialMenu->hide();
+        m_undoHistoryPopover->hide();
         m_restorePill->hide();
         updateAndroidEdgeExclusion(QRect());
 
@@ -482,6 +496,9 @@ void TouchStudioOverlay::applyState()
                                         || tool == QStringLiteral("text"));
     const bool showAnimBar = hud && m_controller->animationAssistVisible();
 
+    // Position widgets BEFORE showing/raising so Qt 6 QQuickWidget FBOs initialize at exact final size!
+    updateGeometry();
+
     m_topBar->setVisible(hud);
     m_sideBar->setVisible(hud);
     m_wrenchPopover->setVisible(hud && pop == QStringLiteral("wrench"));
@@ -495,6 +512,7 @@ void TouchStudioOverlay::applyState()
     m_contextToolBar->setVisible(showContextBar);
     m_animationBar->setVisible(showAnimBar);
     m_radialMenu->setVisible(hud && pop == QStringLiteral("radial"));
+    m_undoHistoryPopover->setVisible(hud && pop == QStringLiteral("history"));
     m_restorePill->setVisible(!hud);
 
     if (hud) {
@@ -502,20 +520,15 @@ void TouchStudioOverlay::applyState()
         m_sideBar->raise();
         if (m_contextToolBar->isVisible()) m_contextToolBar->raise();
         if (m_animationBar->isVisible()) m_animationBar->raise();
-        if (m_radialMenu->isVisible()) m_radialMenu->raise();
-        if (m_wrenchPopover->isVisible()) m_wrenchPopover->raise();
-        if (m_toolsPopover->isVisible()) m_toolsPopover->raise();
-        if (m_sizePopover->isVisible()) m_sizePopover->raise();
-        if (m_opacityPopover->isVisible()) m_opacityPopover->raise();
-        if (m_adjustmentsPopover->isVisible()) m_adjustmentsPopover->raise();
-        if (m_layersPopover->isVisible()) m_layersPopover->raise();
-        if (m_brushPopover->isVisible()) m_brushPopover->raise();
-        if (m_colorPopover->isVisible()) m_colorPopover->raise();
+        if (QWidget *popW = activePopoverWidget()) {
+            if (popW->isVisible()) {
+                popW->raise();
+                popW->update();
+            }
+        }
     } else {
         m_restorePill->raise();
     }
-
-    updateGeometry();
 
     if (wasOnGallery) {
         // Keep dark Gallery curtain up briefly while Krita finishes initial canvas layout, then reveal cleanly
@@ -556,19 +569,38 @@ void TouchStudioOverlay::updateGeometry()
     // In Desktop Mode, sit cleanly inside the empty top-right of QMenuBar (zero toolbar overlap)
     m_modeSwitchPill->setGeometry(qMax(margin, W - 96 - margin), 2, 96, 28);
 
+    const QString edge = m_controller->dockEdge();
+    const bool dockLeft = (edge == QStringLiteral("left"));
+    const bool dockRight = (edge == QStringLiteral("right"));
+    const bool dockVertical = dockLeft || dockRight;
+
     const int topBarH = compact ? 48 : 54;
+    const int sideDockW = compact ? 52 : 58;
+    const int animH = compact ? 52 : 58;
     const int topBarW = qMax(240, W - margin * 2);
     const int topBarY = qBound(margin, margin + m_controller->topBarOffsetY(), qMax(margin, H - topBarH - margin));
-    m_topBar->setGeometry(margin, topBarY, topBarW, topBarH);
 
-    // Compact floating Bottom-Left Undo / Redo / Radial pill (draggable anywhere!)
-    const int pillW = 158;
+    QRect dockRect;
+    if (dockLeft) {
+        const int dockH = qMax(200, H - margin * 2 - (m_controller->animationAssistVisible() ? (animH + margin) : 0));
+        dockRect = QRect(margin, margin, sideDockW, dockH);
+    } else if (dockRight) {
+        const int dockH = qMax(200, H - margin * 2 - (m_controller->animationAssistVisible() ? (animH + margin) : 0));
+        dockRect = QRect(W - sideDockW - margin, margin, sideDockW, dockH);
+    } else {
+        dockRect = QRect(margin, topBarY, topBarW, topBarH);
+    }
+    m_topBar->setGeometry(dockRect);
+
+    // Compact floating Undo / Redo / History / Radial pill (draggable anywhere!)
+    const int pillW = 196;
     const int pillH = compact ? 42 : 44;
-    const int animH = compact ? 52 : 58;
     const int basePillY = m_controller->animationAssistVisible()
                               ? (H - animH - margin * 2 - pillH)
                               : (H - pillH - margin);
-    const int basePillX = m_controller->leftHanded() ? (W - pillW - margin) : margin;
+    const int leftSafe = dockLeft ? (dockRect.right() + margin) : margin;
+    const int rightSafe = dockRight ? (dockRect.left() - pillW - margin) : (W - pillW - margin);
+    const int basePillX = m_controller->leftHanded() ? qMax(margin, rightSafe) : qMin(W - pillW - margin, leftSafe);
     const int sideX = qBound(margin, basePillX + m_controller->sideBarOffsetX(), qMax(margin, W - pillW - margin));
     const int sideY = qBound(margin, basePillY + m_controller->sideBarOffsetY(), qMax(margin, H - pillH - margin));
     const QRect sideRect(sideX, sideY, pillW, pillH);
@@ -577,63 +609,89 @@ void TouchStudioOverlay::updateGeometry()
     const int radialSz = qMin(264, qMin(W, H) - margin * 4);
     m_radialMenu->setGeometry((W - radialSz) / 2, (H - radialSz) / 2, radialSz, radialSz);
 
-    const int popTop = topBarY + topBarH + 6;
-    const int maxPopW = qMax(220, W - margin * 2);
-    const int maxPopH = qMax(180, H - popTop - margin * 2);
+    // Compute popover anchor region strictly clamped inside screen bounds for top/left/right docks
+    int popLeftMin = margin;
+    int popRightMax = W - margin;
+    int popTop = margin;
+    int popBottomMax = H - margin;
+    if (dockLeft) {
+        popLeftMin = dockRect.right() + 8;
+    } else if (dockRight) {
+        popRightMax = dockRect.left() - 8;
+    } else {
+        const int spaceBelow = H - (topBarY + topBarH + 6) - margin;
+        const int spaceAbove = topBarY - 6 - margin;
+        if (spaceBelow >= 220 || spaceBelow >= spaceAbove) {
+            popTop = topBarY + topBarH + 6;
+        } else {
+            popTop = margin;
+            popBottomMax = qMax(margin + 180, topBarY - 6);
+        }
+    }
+    const int maxPopW = qMax(220, popRightMax - popLeftMin);
+    const int maxPopH = qMax(180, popBottomMax - popTop);
 
-    const int wrenchW = qMin(compact ? maxPopW : 310, maxPopW);
-    const int wrenchH = qMin(qBound(280, int(H * 0.72), 480), maxPopH);
-    const int wrenchX = compact ? margin : (m_controller->touchStudioEnabled() ? margin : qMax(margin, W - wrenchW - margin));
-    m_wrenchPopover->setGeometry(wrenchX, popTop, wrenchW, wrenchH);
+    auto placePop = [&](QWidget *w, int prefW, int prefH, bool alignRight) {
+        const int pw = qMin(prefW, maxPopW);
+        const int ph = qMin(prefH, maxPopH);
+        int px = alignRight ? (popRightMax - pw) : popLeftMin;
+        if (dockLeft) {
+            px = popLeftMin;
+        } else if (dockRight) {
+            px = popRightMax - pw;
+        }
+        px = qBound(popLeftMin, px, qMax(popLeftMin, popRightMax - pw));
+        const int py = qBound(popTop, popTop, qMax(popTop, popBottomMax - ph));
+        w->setGeometry(px, py, pw, ph);
+    };
 
-    const int toolsW = qMin(compact ? maxPopW : 340, maxPopW);
-    const int toolsH = qMin(qBound(300, int(H * 0.76), 540), maxPopH);
-    const int toolsX = compact ? margin : qBound(margin, margin + 96, qMax(margin, W - toolsW - margin));
-    m_toolsPopover->setGeometry(toolsX, popTop, toolsW, toolsH);
+    const int wrenchW = compact ? maxPopW : 310;
+    const int wrenchH = qBound(280, int(H * 0.72), 480);
+    if (!m_controller->touchStudioEnabled()) {
+        // Desktop Mode: always anchor under top-right Menu pill
+        const int dw = qMin(310, qMax(220, W - margin * 2));
+        const int dh = qMin(wrenchH, qMax(180, H - 44 - margin));
+        m_wrenchPopover->setGeometry(qMax(margin, W - dw - margin), 36, dw, dh);
+    } else {
+        placePop(m_wrenchPopover, wrenchW, wrenchH, false);
+    }
 
-    const int sizeW = qMin(310, maxPopW);
-    const int sizeH = qMin(132, maxPopH);
-    const int sizeX = compact ? (W - sizeW) / 2 : qBound(margin, W - sizeW - 150, qMax(margin, W - sizeW - margin));
-    m_sizePopover->setGeometry(sizeX, popTop, sizeW, sizeH);
+    const int toolsW = compact ? maxPopW : 340;
+    const int toolsH = qBound(300, int(H * 0.76), 540);
+    placePop(m_toolsPopover, toolsW, toolsH, false);
 
-    const int opW = qMin(310, maxPopW);
-    const int opH = qMin(196, maxPopH);
-    const int opX = compact ? (W - opW) / 2 : qBound(margin, W - opW - 90, qMax(margin, W - opW - margin));
-    m_opacityPopover->setGeometry(opX, popTop, opW, opH);
+    placePop(m_sizePopover, 310, 132, true);
+    placePop(m_opacityPopover, 310, 196, true);
+    placePop(m_adjustmentsPopover, compact ? maxPopW : 280, qBound(280, int(H * 0.72), 480), false);
+    placePop(m_layersPopover, compact ? maxPopW : qBound(290, int(W * 0.30), 360), qBound(280, int(H * 0.68), maxPopH), true);
+    placePop(m_brushPopover, compact ? maxPopW : qBound(380, int(W * 0.42), 480), qBound(300, int(H * 0.70), maxPopH), true);
+    placePop(m_colorPopover, compact ? maxPopW : 340, 456, true);
 
-    const int adjW = qMin(compact ? maxPopW : 280, maxPopW);
-    const int adjH = qMin(qBound(280, int(H * 0.72), 480), maxPopH);
-    const int adjX = compact ? margin : qBound(margin, margin + 96, qMax(margin, W - adjW - margin));
-    m_adjustmentsPopover->setGeometry(adjX, popTop, adjW, adjH);
-
-    const int layersW = qMin(compact ? maxPopW : qBound(290, int(W * 0.30), 360), maxPopW);
-    const int layersH = qMin(qBound(280, int(H * 0.68), maxPopH), maxPopH);
-    m_layersPopover->setGeometry(W - layersW - margin, popTop, layersW, layersH);
-
-    const int brushW = qMin(compact ? maxPopW : qBound(380, int(W * 0.42), 480), maxPopW);
-    const int brushH = qMin(qBound(300, int(H * 0.70), maxPopH), maxPopH);
-    m_brushPopover->setGeometry(W - brushW - margin, popTop, brushW, brushH);
-
-    const int colorW = qMin(compact ? maxPopW : 340, maxPopW);
-    const int colorH = qMin(456, maxPopH);
-    m_colorPopover->setGeometry(W - colorW - margin, popTop, colorW, colorH);
+    // Undo History Popover anchored right above BottomUndoPill
+    const int histW = qMin(compact ? maxPopW : 290, W - margin * 2);
+    const int histH = qMin(340, qMax(180, H - margin * 2 - pillH - 16));
+    const int histX = qBound(margin, sideX, qMax(margin, W - histW - margin));
+    const int histY = (sideY - histH - 8 >= margin)
+                          ? (sideY - histH - 8)
+                          : qMin(H - histH - margin, sideY + pillH + 8);
+    m_undoHistoryPopover->setGeometry(histX, histY, histW, histH);
 
     const int animW = qMax(240, W - margin * 2);
     m_animationBar->setGeometry(margin, H - animH - margin, animW, animH);
 
     const int ctxH = compact ? 46 : 54;
-    const int ctxW = qMin(W - margin * 2, 780);
+    const int ctxW = qMin(maxPopW, 780);
     // On narrow phones, stack ContextToolBar above BottomUndoPill so they never overlap!
     const int ctxBottom = compact
                               ? (basePillY - ctxH - 6)
                               : (m_controller->animationAssistVisible() ? (H - animH - margin * 2 - ctxH) : (H - ctxH - margin));
-    m_contextToolBar->setGeometry((W - ctxW) / 2, qMax(popTop, ctxBottom), ctxW, ctxH);
+    m_contextToolBar->setGeometry(popLeftMin + (maxPopW - ctxW) / 2, qMax(margin, ctxBottom), ctxW, ctxH);
 
     const int pillSize = compact ? 42 : 46;
     m_restorePill->setGeometry(W - pillSize - margin, margin, pillSize, pillSize);
 
-    if (m_controller->touchStudioEnabled() && m_controller->hudVisible() && m_sideBar->isVisible()) {
-        updateAndroidEdgeExclusion(sideRect);
+    if (m_controller->touchStudioEnabled() && m_controller->hudVisible()) {
+        updateAndroidEdgeExclusion(dockVertical ? dockRect : sideRect);
     } else {
         updateAndroidEdgeExclusion(QRect());
     }

@@ -74,7 +74,7 @@ Item {
             RowLayout {
                 Layout.fillWidth: true
                 Text {
-                    text: "Krita Menu"
+                    text: "Krita Touch"
                     color: "#F4F4FA"
                     font.pixelSize: 16
                     font.bold: true
@@ -390,8 +390,50 @@ Item {
                     active: touchStudio.fingerPainting
                     onTriggered: touchStudio.fingerPainting = !touchStudio.fingerPainting
                 }
+                // Dock Edge Position: Top | Left | Right (mobile landscape / left-right handed)
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 4
+                    Text { text: "TOOLBAR DOCK POSITION"; color: "#8E8EA4"; font.pixelSize: 10; font.bold: true }
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 38
+                        radius: 10
+                        color: "#14FFFFFF"
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.margins: 3
+                            spacing: 4
+                            Repeater {
+                                model: [
+                                    { id: "top", label: "Top" },
+                                    { id: "left", label: "Left" },
+                                    { id: "right", label: "Right" }
+                                ]
+                                Rectangle {
+                                    Layout.fillWidth: true
+                                    Layout.fillHeight: true
+                                    radius: 8
+                                    color: touchStudio.dockEdge === modelData.id ? root.accent : "transparent"
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: modelData.label
+                                        color: touchStudio.dockEdge === modelData.id ? "#FFFFFF" : "#C8C8DA"
+                                        font.pixelSize: 12
+                                        font.bold: touchStudio.dockEdge === modelData.id
+                                    }
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        onClicked: touchStudio.dockEdge = modelData.id
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 MenuRow {
-                    title: "Sidebar Position"
+                    title: "Undo Pill Side"
                     badge: touchStudio.leftHanded ? "RIGHT" : "LEFT"
                     onTriggered: touchStudio.leftHanded = !touchStudio.leftHanded
                 }

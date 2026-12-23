@@ -77,10 +77,15 @@ class TouchStudioController : public QObject
     Q_PROPERTY(bool mirrorVertical READ mirrorVertical NOTIFY symmetryStateChanged)
     Q_PROPERTY(bool wrapAroundMode READ wrapAroundMode NOTIFY symmetryStateChanged)
 
-    // Draggable toolbar layout
+    // Draggable toolbar layout & movable dock edge ("top" | "left" | "right")
     Q_PROPERTY(int sideBarOffsetX READ sideBarOffsetX NOTIFY toolbarLayoutChanged)
     Q_PROPERTY(int sideBarOffsetY READ sideBarOffsetY NOTIFY toolbarLayoutChanged)
     Q_PROPERTY(int topBarOffsetY READ topBarOffsetY NOTIFY toolbarLayoutChanged)
+    Q_PROPERTY(QString dockEdge READ dockEdge WRITE setDockEdge NOTIFY toolbarLayoutChanged)
+
+    // Undo History (select specific action to undo/redo)
+    Q_PROPERTY(QVariantList undoHistory READ undoHistory NOTIFY undoHistoryChanged)
+    Q_PROPERTY(int undoIndex READ undoIndex NOTIFY undoHistoryChanged)
 
     // Animation Assist
     Q_PROPERTY(int animCurrentFrame READ animCurrentFrame NOTIFY animationStateChanged)
@@ -165,6 +170,11 @@ public:
     int sideBarOffsetX() const { return m_sideBarOffsetX; }
     int sideBarOffsetY() const { return m_sideBarOffsetY; }
     int topBarOffsetY() const { return m_topBarOffsetY; }
+    QString dockEdge() const { return m_dockEdge; }
+    void setDockEdge(const QString &edge);
+
+    QVariantList undoHistory() const { return m_undoHistory; }
+    int undoIndex() const { return m_undoIndex; }
 
     QVariantList animKeyframes() const;
     QStringList brushTags() const { return m_brushTags; }
@@ -235,8 +245,13 @@ public Q_SLOTS:
     void toggleSizePopover();
     void toggleOpacityPopover();
     void toggleRadialMenu();
+    void toggleUndoHistoryPopover();
     void toggleToolOptions();
     void closePopover();
+
+    // Undo History navigation
+    void refreshUndoHistory();
+    void setUndoIndex(int idx);
 
     // Brush Editor & Time-Lapse Recorder
     void openBrushEditor();
@@ -264,6 +279,7 @@ public Q_SLOTS:
     // Draggable toolbars
     void moveSideBar(int dx, int dy);
     void moveTopBar(int dy);
+    void snapDockFromGlobalPos(int globalX, int globalY);
     void resetToolbarLayout();
 
     // Animation Assist
@@ -335,6 +351,7 @@ Q_SIGNALS:
     void brushPresetsChanged();
     void customPalettesChanged();
     void symmetryStateChanged();
+    void undoHistoryChanged();
 
 private Q_SLOTS:
     void slotFGColorChanged(const KoColor &color);
@@ -352,6 +369,7 @@ private:
     void pushRecentColor(const QColor &color);
     void applyTabletInputDefaults();
     void reconnectAnimationSignals();
+    void reconnectUndoSignals();
     KisPaintOpPresetSP findDefaultSmudgePreset() const;
     KisNodeSP layerNodeAt(int index) const;
 
@@ -385,6 +403,12 @@ private:
     int m_sideBarOffsetX{0};
     int m_sideBarOffsetY{0};
     int m_topBarOffsetY{0};
+    QString m_dockEdge{QStringLiteral("top")};
+
+    QVariantList m_undoHistory;
+    int m_undoIndex{0};
+    QMetaObject::Connection m_undoIdxConn;
+    QMetaObject::Connection m_undoCleanConn;
 
     KisTagFilterResourceProxyModel *m_presetModel{nullptr};
     KisTagModel *m_tagModel{nullptr};

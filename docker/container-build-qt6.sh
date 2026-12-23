@@ -155,8 +155,8 @@ EOF
         echo "ERROR: No APK found in ${APK_OUT}/build/outputs/apk" >&2
         exit 1
     fi
-    APP_VERSION="${KRITA_MOBILE_VERSION:-0.5.0-qt6}"
-    VERSIONED_APK="/dist/krita-mobile-${APP_VERSION}.apk"
+    APP_VERSION="${KRITA_MOBILE_VERSION:-0.6.0}"
+    VERSIONED_APK="/dist/krita-touch-${APP_VERSION}.apk"
     cp -f "${APK_FOUND}" "${VERSIONED_APK}"
     cp -f "${APK_FOUND}" /dist/latest.apk
     echo "==> Copied Qt6 APK to ${VERSIONED_APK} and /dist/latest.apk ($(du -h "${VERSIONED_APK}" | awk '{print $1}'))"
