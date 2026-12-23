@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Runs inside invent-registry.kde.org/sysadmin/ci-images/krita-android-sdk36-2204
-MODE="${1:-all}" # all | deps | build | apk | fast-touchstudio
+MODE="${1:-all}" # all | deps | build | apk | fast | fast-java | fast-touchstudio
 
 source /var/lib/ci-files/setup-environment.sh
 
@@ -66,15 +66,85 @@ if [[ "${MODE}" == "deps" || ! -f "${DEPS_STAMP}" ]]; then
     fi
 fi
 
+copy_apk_output() {
+    local apk_out="/wd/krita/_build/krita_build_apk"
+    local apk_found
+    apk_found="$(find "${apk_out}/build/outputs/apk" -name '*.apk' | head -n 1)"
+    if [[ -z "${apk_found}" ]]; then
+        echo "ERROR: No APK found in ${apk_out}/build/outputs/apk" >&2
+        exit 1
+    fi
+    local app_version="${KRITA_MOBILE_VERSION:-0.11.0}"
+    local versioned_apk="/dist/krita-touch-${app_version}.apk"
+    cp -f "${apk_found}" "${versioned_apk}"
+    cp -f "${apk_found}" /dist/latest.apk
+    echo "==> Copied Qt6 APK to ${versioned_apk} and /dist/latest.apk ($(du -h "${versioned_apk}" | awk '{print $1}'))"
+}
+
+run_incremental_gradle_apk() {
+    local apk_src="/wd/krita/_build/apk-src"
+    local apk_out="/wd/krita/_build/krita_build_apk"
+    if [[ ! -x "${apk_out}/gradlew" ]]; then
+        echo "==> No cached Gradle project yet; falling back to full androiddeployqt..."
+        MODE="apk"
+        return 1
+    fi
+    echo "==> Fast incremental Gradle APK repackage (reusing cached native libs & build/)..."
+    mkdir -p "${apk_src}"
+    cp -a /src/krita/packaging/android/apk/. "${apk_src}/"
+    cp -f /wd/krita/_build/version.properties "${apk_src}/version.properties"
+    # Sync updated Java/res/manifest into Gradle project without wiping build/ cache
+    cp -a "${apk_src}/src/." "${apk_out}/src/" 2>/dev/null || true
+    cp -a "${apk_src}/res/." "${apk_out}/res/" 2>/dev/null || true
+    cp -f "${apk_src}/AndroidManifest.xml" "${apk_out}/AndroidManifest.xml" 2>/dev/null || true
+    cp -f "${apk_src}/version.properties" "${apk_out}/version.properties" 2>/dev/null || true
+    # Copy any freshly compiled Touch Studio / Krita .so libs directly into Gradle's libs/arm64-v8a
+    for lib in kritatouchstudio.so kritatooltransform.so; do
+        if [[ -f "/wd/krita/_install/lib/${lib}" ]]; then
+            cp -f "/wd/krita/_install/lib/${lib}" "${apk_out}/libs/arm64-v8a/lib_${lib}" 2>/dev/null || true
+        fi
+    done
+    for lib in libkritaui.so libkritaglobal.so libkritaresources.so; do
+        if [[ -f "/wd/krita/_install/lib/${lib}" ]]; then
+            cp -f "/wd/krita/_install/lib/${lib}" "${apk_out}/libs/arm64-v8a/${lib}" 2>/dev/null || true
+        fi
+    done
+    export ANDROID_ABI="arm64-v8a"
+    export KRITA_INSTALL_PREFIX="/wd/krita/_install"
+    export KDECI_ANDROID_NDK_ROOT="${KDECI_ANDROID_NDK_ROOT:-/opt/android-tooling/android-ndk-r27d}"
+    export KRITA_UNSTABLE_PACKAGE_SUFFIX=""
+    (cd "${apk_out}" && ./gradlew assembleDebug --build-cache --parallel --no-watch-fs)
+    copy_apk_output
+    return 0
+}
+
+if [[ "${MODE}" == "fast" ]]; then
+    echo "==> Ultra-fast incremental build: kritatouchstudio + incremental Gradle APK..."
+    cmake --build /wd/krita/_build --target kritatouchstudio -j"$(nproc)"
+    cmake --install /wd/krita/_build/plugins/extensions/touchstudio --prefix /wd/krita/_install
+    if run_incremental_gradle_apk; then
+        exit 0
+    fi
+fi
+
+if [[ "${MODE}" == "fast-java" ]]; then
+    echo "==> Ultra-fast Java/res incremental APK rebuild (no C++ compile)..."
+    if run_incremental_gradle_apk; then
+        exit 0
+    fi
+fi
+
 if [[ "${MODE}" == "fast-touchstudio" ]]; then
-    echo "==> Incremental Qt6 build + install kritaglobal, kritaresources, kritaui & kritatouchstudio..."
-    cmake -S /src/krita -B /wd/krita/_build -DHIDE_SAFE_ASSERTS=ON
-    cmake --build /wd/krita/_build --target kritaglobal kritaresources kritaui kritatouchstudio -j"$(nproc)"
+    echo "==> Fast incremental Qt6 build + install core UI libs, transform & kritatouchstudio..."
+    cmake --build /wd/krita/_build --target kritaglobal kritaresources kritaui kritatooltransform kritatouchstudio -j"$(nproc)"
     cmake --install /wd/krita/_build/libs/global --prefix /wd/krita/_install
     cmake --install /wd/krita/_build/libs/resources --prefix /wd/krita/_install
     cmake --install /wd/krita/_build/libs/ui --prefix /wd/krita/_install
+    cmake --install /wd/krita/_build/plugins/tools/tool_transform2 --prefix /wd/krita/_install
     cmake --install /wd/krita/_build/plugins/extensions/touchstudio --prefix /wd/krita/_install
-    MODE="apk"
+    if run_incremental_gradle_apk; then
+        exit 0
+    fi
 fi
 
 if [[ "${MODE}" == "all" || "${MODE}" == "build" ]]; then
@@ -93,7 +163,8 @@ if [[ "${MODE}" == "all" || "${MODE}" == "apk" ]]; then
     echo "==> Packaging Qt6 Android APK..."
     APK_SRC="/wd/krita/_build/apk-src"
     APK_OUT="/wd/krita/_build/krita_build_apk"
-    rm -rf "${APK_SRC}" "${APK_OUT}"
+    # Preserve ${APK_OUT}/build so Gradle reuses incremental task outputs across builds!
+    rm -rf "${APK_SRC}"
     mkdir -p "${APK_SRC}" "${APK_OUT}/libs/arm64-v8a"
     cp -a /src/krita/packaging/android/apk/. "${APK_SRC}/"
     cp -f /wd/krita/_build/version.properties "${APK_SRC}/version.properties"
@@ -150,14 +221,5 @@ EOF
         --gradle \
         --verbose
 
-    APK_FOUND="$(find "${APK_OUT}/build/outputs/apk" -name '*.apk' | head -n 1)"
-    if [[ -z "${APK_FOUND}" ]]; then
-        echo "ERROR: No APK found in ${APK_OUT}/build/outputs/apk" >&2
-        exit 1
-    fi
-    APP_VERSION="${KRITA_MOBILE_VERSION:-0.6.0}"
-    VERSIONED_APK="/dist/krita-touch-${APP_VERSION}.apk"
-    cp -f "${APK_FOUND}" "${VERSIONED_APK}"
-    cp -f "${APK_FOUND}" /dist/latest.apk
-    echo "==> Copied Qt6 APK to ${VERSIONED_APK} and /dist/latest.apk ($(du -h "${VERSIONED_APK}" | awk '{print $1}'))"
+    copy_apk_output
 fi

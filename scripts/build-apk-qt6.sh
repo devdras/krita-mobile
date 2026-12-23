@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 IMAGE="invent-registry.kde.org/sysadmin/ci-images/krita-android-sdk36-2204:latest"
-MODE="${1:-all}" # all | deps | build | apk | fast-touchstudio | shell
+MODE="${1:-all}" # all | deps | build | apk | fast | fast-java | fast-touchstudio | shell
 APP_VERSION="${VERSION:-$(cat "${ROOT_DIR}/VERSION" 2>/dev/null | tr -d '[:space:]' || echo "0.5.0-qt6")}"
 
 mkdir -p \
