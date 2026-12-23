@@ -77,11 +77,14 @@ class TouchStudioController : public QObject
     Q_PROPERTY(bool mirrorVertical READ mirrorVertical NOTIFY symmetryStateChanged)
     Q_PROPERTY(bool wrapAroundMode READ wrapAroundMode NOTIFY symmetryStateChanged)
 
-    // Draggable toolbar layout & movable dock edge ("top" | "bottom" | "left" | "right")
+    // Draggable toolbar layout & movable dock edge ("top" | "bottom" | "left" | "right" | "float")
     Q_PROPERTY(int sideBarOffsetX READ sideBarOffsetX NOTIFY toolbarLayoutChanged)
     Q_PROPERTY(int sideBarOffsetY READ sideBarOffsetY NOTIFY toolbarLayoutChanged)
+    Q_PROPERTY(int topBarOffsetX READ topBarOffsetX NOTIFY toolbarLayoutChanged)
     Q_PROPERTY(int topBarOffsetY READ topBarOffsetY NOTIFY toolbarLayoutChanged)
     Q_PROPERTY(QString dockEdge READ dockEdge WRITE setDockEdge NOTIFY toolbarLayoutChanged)
+    Q_PROPERTY(bool floatVertical READ floatVertical WRITE setFloatVertical NOTIFY toolbarLayoutChanged)
+    Q_PROPERTY(QString snapPreviewEdge READ snapPreviewEdge NOTIFY snapPreviewChanged)
 
     // Undo History (select specific action to undo/redo)
     Q_PROPERTY(QVariantList undoHistory READ undoHistory NOTIFY undoHistoryChanged)
@@ -169,9 +172,13 @@ public:
 
     int sideBarOffsetX() const { return m_sideBarOffsetX; }
     int sideBarOffsetY() const { return m_sideBarOffsetY; }
+    int topBarOffsetX() const { return m_topBarOffsetX; }
     int topBarOffsetY() const { return m_topBarOffsetY; }
     QString dockEdge() const { return m_dockEdge; }
     void setDockEdge(const QString &edge);
+    bool floatVertical() const { return m_floatVertical; }
+    void setFloatVertical(bool vertical);
+    QString snapPreviewEdge() const { return m_snapPreviewEdge; }
 
     QVariantList undoHistory() const { return m_undoHistory; }
     int undoIndex() const { return m_undoIndex; }
@@ -276,15 +283,17 @@ public Q_SLOTS:
     void addCurrentColorToPalette();
     void removeColorFromPalette(int colorIndex);
 
-    // Draggable toolbars (global-coord drag avoids jitter on moving overlays)
+    // Draggable toolbars (free-floating + live edge snap preview)
     void moveSideBar(int dx, int dy);
     void beginSideBarDrag(int globalX, int globalY);
     void dragSideBarTo(int globalX, int globalY);
     void moveTopBar(int dy);
+    void moveTopBarFree(int dx, int dy);
     void beginDockDrag(int globalX, int globalY);
     void dragDockTo(int globalX, int globalY);
-    void endDockDrag(int globalX, int globalY);
+    void endDockDrag(int dx, int dy);
     void snapDockFromGlobalPos(int globalX, int globalY);
+    void toggleFloatOrientation();
     void resetToolbarLayout();
     void requestUiRepaint() { Q_EMIT uiRepaintRequested(); }
 
@@ -334,6 +343,7 @@ Q_SIGNALS:
     void leftHandedChanged(bool leftHanded);
     void fingerPaintingChanged(bool enabled);
     void toolbarLayoutChanged();
+    void snapPreviewChanged();
     void animationAssistVisibleChanged(bool visible);
     void toolOptionsVisibleChanged(bool visible);
     void brushSmoothingChanged();
@@ -409,8 +419,11 @@ private:
 
     int m_sideBarOffsetX{0};
     int m_sideBarOffsetY{0};
+    int m_topBarOffsetX{0};
     int m_topBarOffsetY{0};
     QString m_dockEdge{QStringLiteral("top")};
+    bool m_floatVertical{false};
+    QString m_snapPreviewEdge;
 
     int m_sideDragStartGlobalX{0};
     int m_sideDragStartGlobalY{0};
@@ -419,6 +432,8 @@ private:
     int m_dockDragStartGlobalX{0};
     int m_dockDragStartGlobalY{0};
     int m_dockDragStartOffY{0};
+    int m_dockDragAccumX{0};
+    int m_dockDragAccumY{0};
 
     QVariantList m_undoHistory;
     int m_undoIndex{0};

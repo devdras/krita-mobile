@@ -11,7 +11,9 @@ Item {
     id: root
     anchors.fill: parent
 
-    readonly property bool isVertical: touchStudio.dockEdge === "left" || touchStudio.dockEdge === "right"
+    readonly property bool isVertical: touchStudio.dockEdge === "left"
+                                       || touchStudio.dockEdge === "right"
+                                       || (touchStudio.dockEdge === "float" && touchStudio.floatVertical)
     readonly property bool compact: !isVertical && root.width < 680
     readonly property bool ultraCompact: !isVertical && root.width < 460
     readonly property color barBg: "#EB17171F"
@@ -104,27 +106,22 @@ Item {
                     preventStealing: true
                     property real pressX: 0
                     property real pressY: 0
-                    property real totalDx: 0
-                    property real totalDy: 0
                     onPressed: (mouse) => {
                         pressX = mouse.x
                         pressY = mouse.y
-                        totalDx = 0
-                        totalDy = 0
+                        touchStudio.beginDockDrag(0, 0)
                     }
                     onPositionChanged: (mouse) => {
                         if (pressed) {
-                            totalDx = mouse.x - pressX
+                            var dx = Math.round(mouse.x - pressX)
                             var dy = Math.round(mouse.y - pressY)
-                            if (Math.abs(dy) >= 2) {
-                                totalDy += dy
-                                touchStudio.moveTopBar(dy)
+                            if (Math.abs(dx) >= 2 || Math.abs(dy) >= 2) {
+                                touchStudio.moveTopBarFree(dx, dy)
                             }
                         }
                     }
                     onReleased: (mouse) => {
-                        totalDx = mouse.x - pressX
-                        touchStudio.endDockDrag(Math.round(totalDx), Math.round(totalDy))
+                        touchStudio.endDockDrag(0, 0)
                     }
                 }
             }
@@ -264,11 +261,22 @@ Item {
                         preventStealing: true
                         property real pressX: 0
                         property real pressY: 0
-                        onPressed: (mouse) => { pressX = mouse.x; pressY = mouse.y }
+                        onPressed: (mouse) => {
+                            pressX = mouse.x
+                            pressY = mouse.y
+                            touchStudio.beginDockDrag(0, 0)
+                        }
+                        onPositionChanged: (mouse) => {
+                            if (pressed) {
+                                var dx = Math.round(mouse.x - pressX)
+                                var dy = Math.round(mouse.y - pressY)
+                                if (Math.abs(dx) >= 2 || Math.abs(dy) >= 2) {
+                                    touchStudio.moveTopBarFree(dx, dy)
+                                }
+                            }
+                        }
                         onReleased: (mouse) => {
-                            var dx = Math.round(mouse.x - pressX)
-                            var dy = Math.round(mouse.y - pressY)
-                            touchStudio.endDockDrag(dx, dy)
+                            touchStudio.endDockDrag(0, 0)
                         }
                     }
                 }

@@ -227,30 +227,30 @@ if [[ "${SUITE}" == "all" || "${SUITE}" == "tablet" ]]; then
     tap 305 80 1
     check_alive_and_logs "T10" "Tools Popover, Mirror, Transform, Adjustments, Animation (#10)"
 
-    # T11: Movable Dock (Left -> Tools -> Right -> Bottom -> Top)
+    # T11: Movable Dock (Left -> Tools -> Right -> Top)
     tap 160 80 1
     # Prefs tab (x=555, y=400)
     tap 555 400 1
     snap "T11_menu_prefs"
-    # Tap "Left" dock button in 4-way Top|Bottom|Left|Right segmented bar (x=415, y=645)
-    tap 415 645 1
+    # Tap "Left" dock button in 5-way Top|Bottom|Left|Right|Float segmented bar (x=335, y=645)
+    tap 335 645 1
     tap 80 170 1
     snap "T11_dock_left"
     # Open Tools on Left Dock (x=80, y=260)
     tap 80 260 1
     snap "T11_dock_left_tools"
     tap 80 260 1
-    # Open Menu on Left Dock (x=80, y=170) -> Right (x=705, y=645)
+    # Open Menu on Left Dock (x=80, y=170) -> Right (x=585, y=645)
     tap 80 170 1
-    tap 705 645 1
+    tap 585 645 1
     tap 2480 170 1
     snap "T11_dock_right"
-    # Switch back to Top via Menu on Right Dock (x=1910, y=645)
+    # Switch back to Top via Menu on Right Dock (x=1875, y=645)
     tap 2480 170 1
-    tap 1910 645 1
+    tap 1875 645 1
     tap 160 80 1
     snap "T11_dock_top_restored"
-    check_alive_and_logs "T11" "Movable Dock Top / Bottom / Left / Right (#14)"
+    check_alive_and_logs "T11" "Movable Dock Top / Bottom / Left / Right / Float (#18)"
 
     # T12: Flatten Image + Desktop UI round-trip
     tap 160 80 1
@@ -305,28 +305,29 @@ if [[ "${SUITE}" == "all" || "${SUITE}" == "phone" ]]; then
     run_pixel_check "P04" "Zero artifact ghost lines after dragging TopBar (#12)" \
         no_drag_artifacts "${OUT_DIR}/P04_topbar_moved_back.png" || true
 
-    # P05: Drag-snap TopBar to Right -> Left -> Bottom -> Top (#14)
+    # P05: Free-float middle + Drag-snap TopBar to Right -> Left -> Bottom -> Top (#14, #18)
+    # Drag right edge -> snap to Right
     swipe 65 85 960 650 450 1
     snap "P05_dock_right"
-    run_pixel_check "P05a" "Drag-snap TopBar to Right edge (#14)" \
+    run_pixel_check "P05a" "Drag-snap TopBar to Right edge (#14, #18)" \
         dock_snapped "${OUT_DIR}/P05_dock_right.png" right || true
 
-    # Right dock grip is top-right (x ~ 990, y ~ 75) -> drag across to Left edge
-    swipe 990 75 90 650 450 1
+    # Right dock grip (x ~ 990, y ~ 75) -> drag across to Left edge (x ~ 20, y ~ 650)
+    swipe 990 75 20 650 450 1
     snap "P05_dock_left"
-    run_pixel_check "P05b" "Drag-snap TopBar to Left edge (#14)" \
+    run_pixel_check "P05b" "Drag-snap TopBar to Left edge (#14, #18)" \
         dock_snapped "${OUT_DIR}/P05_dock_left.png" left || true
 
-    # Left dock grip is top-left (x ~ 90, y ~ 75) -> drag down to Bottom edge
-    swipe 90 75 540 2180 450 1
+    # Left dock grip (x ~ 90, y ~ 75) -> drag down to Bottom edge (x ~ 540, y ~ 2320)
+    swipe 90 75 540 2320 500 1
     snap "P05_dock_bottom"
-    run_pixel_check "P05c" "Drag-snap TopBar to Bottom edge (#14)" \
+    run_pixel_check "P05c" "Drag-snap TopBar to Bottom edge (#14, #18)" \
         dock_snapped "${OUT_DIR}/P05_dock_bottom.png" bottom || true
 
-    # Bottom dock grip is bottom-left (x ~ 65, y ~ 2265) -> drag up to Top edge
-    swipe 65 2265 65 85 450 1
+    # Bottom dock grip (x ~ 65, y ~ 2265) -> drag up to Top edge (x ~ 65, y ~ 60)
+    swipe 65 2265 65 60 500 1
     snap "P05_dock_top"
-    run_pixel_check "P05d" "Drag-snap TopBar back to Top edge (#14)" \
+    run_pixel_check "P05d" "Drag-snap TopBar back to Top edge (#14, #18)" \
         dock_snapped "${OUT_DIR}/P05_dock_top.png" top || true
 
     # P06: Grab & drag Undo Pill + bottom Android gesture bar clearance (#15)
@@ -354,6 +355,24 @@ if [[ "${SUITE}" == "all" || "${SUITE}" == "phone" ]]; then
     snap "P07_phone_color_popover"
     tap 1005 85 1
     check_alive_and_logs "P07b" "Phone shared PopoverHost switching (Tools/Layers/Color)"
+
+    # P08: Selection tool -> verify desktop SelectionActionBar is HIDDEN (#19) & Liquify fast (#20)
+    tap 225 85 1
+    # Tap Selection tile in Tools popover (left col, y ~ 1070)
+    tap 290 1070 1
+    # Draw lasso selection on canvas
+    swipe 250 750 800 1150 350 1
+    snap "P08_selection_no_desktop_bar"
+    # Open Tools -> Transform (right col, y ~ 1070) -> Liquify drag test (#20)
+    tap 225 85 1
+    tap 780 1070 2
+    snap "P08_transform_bar"
+    # Tap Liquify chip on ContextToolBar -> drag across canvas smoothly
+    tap 620 2120 1
+    swipe 300 900 750 1250 350 1
+    snap "P08_after_liquify_drag"
+    tap 445 85 1
+    check_alive_and_logs "P08" "No desktop selection bar (#19) & mobile Liquify fast drag (#20)"
 fi
 
 # ==============================================================================

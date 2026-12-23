@@ -59,6 +59,7 @@ private:
     QPointer<KisQQuickWidget> m_contextToolBar;
     QPointer<KisQQuickWidget> m_animationBar;
     QPointer<KisQQuickWidget> m_restorePill;
+    QPointer<QWidget> m_snapPreview;
 
     bool m_inApplyState{false};
     bool m_chromeHidden{false};

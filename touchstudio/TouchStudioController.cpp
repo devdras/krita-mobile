@@ -157,11 +157,15 @@ void TouchStudioController::loadConfig()
     m_leftHanded = cfg.readEntry(QStringLiteral("LeftHanded"), false);
     m_sideBarOffsetX = cfg.readEntry(QStringLiteral("SideBarOffsetX"), 0);
     m_sideBarOffsetY = cfg.readEntry(QStringLiteral("SideBarOffsetY"), 0);
+    m_topBarOffsetX = cfg.readEntry(QStringLiteral("TopBarOffsetX"), 0);
     m_topBarOffsetY = cfg.readEntry(QStringLiteral("TopBarOffsetY"), 0);
+    m_floatVertical = cfg.readEntry(QStringLiteral("FloatVertical"), false);
     m_dockEdge = cfg.readEntry(QStringLiteral("DockEdge"), QStringLiteral("top"));
     if (m_dockEdge != QStringLiteral("top")
+        && m_dockEdge != QStringLiteral("bottom")
         && m_dockEdge != QStringLiteral("left")
-        && m_dockEdge != QStringLiteral("right")) {
+        && m_dockEdge != QStringLiteral("right")
+        && m_dockEdge != QStringLiteral("float")) {
         m_dockEdge = QStringLiteral("top");
     }
     m_favoriteBrushes = cfg.readEntry(QStringLiteral("FavoriteBrushes"), QStringList());
@@ -211,7 +215,9 @@ void TouchStudioController::saveConfig() const
     cfg.writeEntry(QStringLiteral("LeftHanded"), m_leftHanded);
     cfg.writeEntry(QStringLiteral("SideBarOffsetX"), m_sideBarOffsetX);
     cfg.writeEntry(QStringLiteral("SideBarOffsetY"), m_sideBarOffsetY);
+    cfg.writeEntry(QStringLiteral("TopBarOffsetX"), m_topBarOffsetX);
     cfg.writeEntry(QStringLiteral("TopBarOffsetY"), m_topBarOffsetY);
+    cfg.writeEntry(QStringLiteral("FloatVertical"), m_floatVertical);
     cfg.writeEntry(QStringLiteral("DockEdge"), m_dockEdge);
     cfg.writeEntry(QStringLiteral("FavoriteBrushes"), m_favoriteBrushes);
     cfg.writeEntry(QStringLiteral("ActivePaletteIndex"), m_activePaletteIndex);
@@ -234,10 +240,20 @@ void TouchStudioController::saveConfig() const
 
 void TouchStudioController::applyTabletInputDefaults()
 {
-#ifdef Q_OS_ANDROID
     KisConfig cfg(false);
+#ifdef Q_OS_ANDROID
     cfg.writeEntry(QStringLiteral("disableTouchOnCanvas"), !m_fingerPainting);
 #endif
+    // Disable Krita's desktop floating Selection Action Bar in Touch Studio Mode
+    // (replaced by Touch Studio's sleek bottom ContextToolBar)
+    if (m_touchStudioEnabled) {
+        cfg.setSelectionActionBar(false);
+        if (QAction *act = findKritaAction(QStringLiteral("selection_action_bar"))) {
+            if (act->isChecked()) {
+                act->setChecked(false);
+            }
+        }
+    }
 }
 
 void TouchStudioController::setFingerPainting(bool enabled)
@@ -1036,15 +1052,91 @@ void TouchStudioController::moveTopBar(int dy)
     Q_EMIT toolbarLayoutChanged();
 }
 
+void TouchStudioController::moveTopBarFree(int dx, int dy)
+{
+    KisMainWindow *mw = m_viewManager ? m_viewManager->mainWindow() : nullptr;
+    if (!mw || mw->width() <= 0 || mw->height() <= 0) {
+        return;
+    }
+
+    const int W = mw->width();
+    const int H = mw->height();
+    const bool compact = (W < 680);
+    const int margin = compact ? 8 : 12;
+    const int bottomSafeMargin = compact ? 28 : 18;
+    const int topBarH = compact ? 48 : 54;
+    const int sideDockW = compact ? 52 : 58;
+    const int floatW = qMax(240, W - margin * 4);
+    const int floatH = qMin(460, qMax(260, H - margin * 4 - bottomSafeMargin));
+
+    // If currently docked to an edge, seed free-float position from current docked coordinates
+    if (m_dockEdge != QStringLiteral("float")) {
+        const bool wasVertical = (m_dockEdge == QStringLiteral("left") || m_dockEdge == QStringLiteral("right"));
+        m_floatVertical = wasVertical;
+        if (m_dockEdge == QStringLiteral("left")) {
+            m_topBarOffsetX = margin;
+            m_topBarOffsetY = margin;
+        } else if (m_dockEdge == QStringLiteral("right")) {
+            m_topBarOffsetX = W - sideDockW - margin;
+            m_topBarOffsetY = margin;
+        } else if (m_dockEdge == QStringLiteral("bottom")) {
+            m_topBarOffsetX = margin;
+            m_topBarOffsetY = H - topBarH - bottomSafeMargin;
+        } else {
+            m_topBarOffsetX = margin;
+            m_topBarOffsetY = qBound(margin, margin + m_topBarOffsetY, qMax(margin, H - topBarH - bottomSafeMargin));
+        }
+        m_dockEdge = QStringLiteral("float");
+    }
+
+    const int barW = m_floatVertical ? sideDockW : floatW;
+    const int barH = m_floatVertical ? floatH : topBarH;
+    m_dockDragAccumX += dx;
+    m_dockDragAccumY += dy;
+    m_topBarOffsetX = qBound(margin, m_topBarOffsetX + dx, qMax(margin, W - barW - margin));
+    m_topBarOffsetY = qBound(margin, m_topBarOffsetY + dy, qMax(margin, H - barH - bottomSafeMargin));
+
+    // Compute live edge snap preview zone:
+    // Free-float in the middle unless pulled into a Top / Bottom / Left / Right edge snap zone!
+    const int snapBand = compact ? 26 : 34;
+    const bool narrowHoriz = (!m_floatVertical && (W - barW) < 90);
+    QString preview;
+    if (m_topBarOffsetY <= margin + snapBand) {
+        preview = QStringLiteral("top");
+    } else if (m_topBarOffsetY + barH >= H - bottomSafeMargin - snapBand) {
+        preview = QStringLiteral("bottom");
+    } else if (narrowHoriz) {
+        // On narrow phones, horizontal bar spans nearly full width; snap left/right only on deliberate horizontal pull
+        if (m_dockDragAccumX >= 65) {
+            preview = QStringLiteral("right");
+        } else if (m_dockDragAccumX <= -45) {
+            preview = QStringLiteral("left");
+        }
+    } else if (m_topBarOffsetX <= margin + snapBand) {
+        preview = QStringLiteral("left");
+    } else if (m_topBarOffsetX + barW >= W - margin - snapBand) {
+        preview = QStringLiteral("right");
+    }
+
+    if (m_snapPreviewEdge != preview) {
+        m_snapPreviewEdge = preview;
+        Q_EMIT snapPreviewChanged();
+    }
+    Q_EMIT toolbarLayoutChanged();
+}
+
 void TouchStudioController::beginDockDrag(int globalX, int globalY)
 {
     m_dockDragStartGlobalX = globalX;
     m_dockDragStartGlobalY = globalY;
     m_dockDragStartOffY = m_topBarOffsetY;
+    m_dockDragAccumX = 0;
+    m_dockDragAccumY = 0;
 }
 
 void TouchStudioController::dragDockTo(int globalX, int globalY)
 {
+    Q_UNUSED(globalX);
     if (m_dockEdge == QStringLiteral("top") || m_dockEdge == QStringLiteral("bottom")) {
         const int newOffY = m_dockDragStartOffY + (globalY - m_dockDragStartGlobalY);
         if (newOffY != m_topBarOffsetY) {
@@ -1056,68 +1148,17 @@ void TouchStudioController::dragDockTo(int globalX, int globalY)
 
 void TouchStudioController::endDockDrag(int dx, int dy)
 {
-    KisMainWindow *mw = m_viewManager ? m_viewManager->mainWindow() : nullptr;
-    if (!mw || mw->width() <= 0 || mw->height() <= 0) {
-        saveConfig();
+    Q_UNUSED(dx);
+    Q_UNUSED(dy);
+    const QString targetSnap = m_snapPreviewEdge;
+    if (!m_snapPreviewEdge.isEmpty()) {
+        m_snapPreviewEdge.clear();
+        Q_EMIT snapPreviewChanged();
+    }
+    if (!targetSnap.isEmpty()) {
+        setDockEdge(targetSnap);
         return;
     }
-
-    const int W = mw->width();
-    const int H = mw->height();
-    const bool compact = (W < 680);
-    const int margin = compact ? 8 : 12;
-    const int bottomSafeMargin = compact ? 28 : 18;
-    const int topBarH = compact ? 48 : 54;
-    const bool isVertical = (m_dockEdge == QStringLiteral("left") || m_dockEdge == QStringLiteral("right"));
-
-    if (!isVertical) {
-        const int baseDockY = (m_dockEdge == QStringLiteral("bottom")) ? (H - topBarH - bottomSafeMargin) : margin;
-        const int curY = qBound(margin, baseDockY + m_topBarOffsetY, qMax(margin, H - topBarH - bottomSafeMargin));
-        // Dragged near bottom -> snap to Bottom edge
-        if (curY > int(H * 0.72)) {
-            setDockEdge(QStringLiteral("bottom"));
-            return;
-        }
-        // Dragged near top -> snap to Top edge
-        if (curY < int(H * 0.12) && qAbs(dx) < 60) {
-            setDockEdge(QStringLiteral("top"));
-            return;
-        }
-        // Dragged horizontally right -> snap to Right edge
-        if (dx > 75) {
-            setDockEdge(QStringLiteral("right"));
-            return;
-        }
-        // Dragged horizontally left -> snap to Left edge
-        if (dx < -35) {
-            setDockEdge(QStringLiteral("left"));
-            return;
-        }
-    } else {
-        // Vertical dock (left or right): drag down toward bottom -> Bottom, up -> Top, across -> opposite side
-        if (dy > int(H * 0.45)) {
-            setDockEdge(QStringLiteral("bottom"));
-            return;
-        }
-        if (dy < -40 && qAbs(dx) < 90) {
-            setDockEdge(QStringLiteral("top"));
-            return;
-        }
-        if (m_dockEdge == QStringLiteral("left") && dx > 75) {
-            setDockEdge(QStringLiteral("right"));
-            return;
-        }
-        if (m_dockEdge == QStringLiteral("right") && dx < -75) {
-            setDockEdge(QStringLiteral("left"));
-            return;
-        }
-        // Small diagonal drag near top -> Top edge
-        if (dy < 60 && qAbs(dx) > 35 && qAbs(dx) <= 75) {
-            setDockEdge(QStringLiteral("top"));
-            return;
-        }
-    }
-
     saveConfig();
 }
 
@@ -1127,19 +1168,51 @@ void TouchStudioController::setDockEdge(const QString &edge)
     if (normalized != QStringLiteral("top")
         && normalized != QStringLiteral("bottom")
         && normalized != QStringLiteral("left")
-        && normalized != QStringLiteral("right")) {
+        && normalized != QStringLiteral("right")
+        && normalized != QStringLiteral("float")) {
         normalized = QStringLiteral("top");
     }
-    if (m_dockEdge == normalized) {
-        m_topBarOffsetY = 0;
+    if (!m_snapPreviewEdge.isEmpty()) {
+        m_snapPreviewEdge.clear();
+        Q_EMIT snapPreviewChanged();
+    }
+    if (normalized == QStringLiteral("float")) {
+        if (m_dockEdge != QStringLiteral("float")) {
+            KisMainWindow *mw = m_viewManager ? m_viewManager->mainWindow() : nullptr;
+            const int W = mw ? mw->width() : 400;
+            const int H = mw ? mw->height() : 800;
+            m_topBarOffsetX = qMax(24, W / 8);
+            m_topBarOffsetY = qMax(72, H / 4);
+        }
+        m_dockEdge = normalized;
         saveConfig();
         Q_EMIT toolbarLayoutChanged();
         return;
     }
     m_dockEdge = normalized;
+    m_topBarOffsetX = 0;
     m_topBarOffsetY = 0;
     saveConfig();
     Q_EMIT toolbarLayoutChanged();
+}
+
+void TouchStudioController::setFloatVertical(bool vertical)
+{
+    if (m_floatVertical == vertical && m_dockEdge == QStringLiteral("float")) {
+        return;
+    }
+    m_floatVertical = vertical;
+    if (m_dockEdge != QStringLiteral("float")) {
+        setDockEdge(QStringLiteral("float"));
+        return;
+    }
+    saveConfig();
+    Q_EMIT toolbarLayoutChanged();
+}
+
+void TouchStudioController::toggleFloatOrientation()
+{
+    setFloatVertical(!m_floatVertical);
 }
 
 void TouchStudioController::snapDockFromGlobalPos(int globalX, int globalY)
@@ -1167,8 +1240,14 @@ void TouchStudioController::resetToolbarLayout()
 {
     m_sideBarOffsetX = 0;
     m_sideBarOffsetY = 0;
+    m_topBarOffsetX = 0;
     m_topBarOffsetY = 0;
+    m_floatVertical = false;
     m_dockEdge = QStringLiteral("top");
+    if (!m_snapPreviewEdge.isEmpty()) {
+        m_snapPreviewEdge.clear();
+        Q_EMIT snapPreviewChanged();
+    }
     saveConfig();
     Q_EMIT toolbarLayoutChanged();
 }

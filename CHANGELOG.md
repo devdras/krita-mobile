@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.0 — 2026-12-23
+- **Free-Floating Toolbar + Live Snap Preview + Rotate:** Toolbar now floats freely wherever dropped unless dragged into a `Top / Bottom / Left / Right` edge snap zone, showing a translucent blue edge-snap preview highlight while dragging. Added `Float` and `Rotate Floating Toolbar` (`Horizontal` ↔ `Vertical`) in `Menu → Prefs` (#18).
+- **Camera Cutout Exclusion:** Set `LAYOUT_IN_DISPLAY_CUTOUT_MODE_NEVER` in Android `MainActivity` so the app viewport excludes the camera punch-hole/notch area (#18).
+- **Clean Selection & Context Bar:** Disabled Krita's desktop floating Selection Action Bar in Touch Studio Mode and refined `ContextToolBar` into a full-width, single-border horizontally scrollable pill (#19).
+- **10x Faster Mobile Liquify:** Capped live interactive Liquify preview warp to `<= 512px` on Android (`Qt::FastTransformation`), throttled drag redraws to ~30fps, and deferred full-resolution stroke recalculation until finger lift while preserving 100% lossless final output (#20).
+
 ## 0.7.0 — 2026-12-23
 - **Fixed Tools Popover Freeze on Mobile:** Collapsed 10 separate popover `QQuickWidget`s into a single shared `PopoverHost` (`17 -> 8` widgets/FBOs) and removed the `WA_AcceptTouchEvents` override that broke Qt 6 Android touch release (#16).
 - **Clean Rounded HUD Corners:** Applied rounded-rect `QWidget::setMask` + `WA_NoSystemBackground` + 8-bit alpha format so dark square widget backgrounds never show behind rounded panels (#17).

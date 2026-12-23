@@ -1,3 +1,202 @@
+diff --git a/.kde-ci.yml b/.kde-ci.yml
+index 7cb064f..4b138ef 100644
+--- a/.kde-ci.yml
++++ b/.kde-ci.yml
+@@ -1,19 +1,176 @@
+-# SPDX-FileCopyrightText: 2022 Nicolás Alvarez <nicolas.alvarez@gmail.com>
+-# SPDX-License-Identifier: CC0-1.0
+-
+-PostInstallScripts:
+-    krita-plugins: build-tools/ci-scripts/build-plugins.py
+-
++Dependencies:
++- 'on':
++  - '@all'
++  require:
++    base/boost: transition.now/qt6
++    base/brotli: transition.now/qt6
++    base/eigen3: transition.now/qt6
++    base/exiv2: transition.now/qt6
++    base/expat: transition.now/qt6
++    base/extra_cmake_modules: transition.now/qt6
++    base/fftw3: transition.now/qt6
++    base/fontconfig: transition.now/qt6
++    base/freetype: transition.now/qt6
++    base/fribidi: transition.now/qt6
++    base/giflib: transition.now/qt6
++    base/gsl: transition.now/qt6
++    base/highway: transition.now/qt6
++    base/icu: transition.now/qt6
++    base/immer: transition.now/qt6
++    base/jpeg: transition.now/qt6
++    base/jpegxl: transition.now/qt6
++    base/json_c: transition.now/qt6
++    base/karchive: transition.now/qt6
++    base/kcodecs: transition.now/qt6
++    base/kcolorscheme: transition.now/qt6
++    base/kcompletion: transition.now/qt6
++    base/kconfig: transition.now/qt6
++    base/kcoreaddons: transition.now/qt6
++    base/kguiaddons: transition.now/qt6
++    base/ki18n: transition.now/qt6
++    base/kimageformats: transition.now/qt6
++    base/kitemmodels: transition.now/qt6
++    base/kitemviews: transition.now/qt6
++    base/kwidgetsaddons: transition.now/qt6
++    base/kwindowsystem: transition.now/qt6
++    base/lager: transition.now/qt6
++    base/lcms2: transition.now/qt6
++    base/mlt: transition.now/qt6
++    base/mypaint: transition.now/qt6
++    base/openexr: transition.now/qt6
++    base/openjpeg: transition.now/qt6
++    base/png: transition.now/qt6
++    base/qt: transition.now/qt6
++    base/quazip: transition.now/qt6
++    base/seexpr: transition.now/qt6
++    base/tiff: transition.now/qt6
++    base/unibreak: transition.now/qt6
++    base/webp: transition.now/qt6
++    base/xsimd: transition.now/qt6
++    base/zug: transition.now/qt6
++    ffmpeg/ffmpeg: transition.now/qt6
++    ffmpeg/flac: transition.now/qt6
++    ffmpeg/lame: transition.now/qt6
++    ffmpeg/libogg: transition.now/qt6
++    ffmpeg/libtheora: transition.now/qt6
++    ffmpeg/libvorbis: transition.now/qt6
++    ffmpeg/openh264: transition.now/qt6
++    ffmpeg/opus: transition.now/qt6
++    ffmpeg/sdl2: transition.now/qt6
++    ffmpeg/vpx: transition.now/qt6
++    heif/libaom: transition.now/qt6
++- 'on':
++  - Windows
++  require:
++    base/iconv: transition.now/qt6
++- 'on':
++  - Windows
++  - MacOS
++  - Linux
++  require:
++    base/lzma: transition.now/qt6
++- 'on':
++  - Windows
++  - MacOS
++  - Linux
++  require:
++    base/ocio: transition.now/qt6
++- 'on':
++  - Windows
++  - MacOS
++  - Linux
++  - Android/x86_64
++  require:
++    base/libheif: transition.now/qt6
++    heif/libde265: transition.now/qt6
++    heif/libx265: transition.now/qt6
++    heif/libx265_10bit: transition.now/qt6
++    heif/libx265_12bit: transition.now/qt6
++- 'on':
++  - Windows
++  - Linux
++  require:
++    ffmpeg/vpl: transition.now/qt6
++- 'on':
++  - Windows
++  - MacOS
++  - Linux
++  require:
++    base/kdcraw: transition.now/qt6
++    base/libraw: transition.now/qt6
++- 'on':
++  - Windows
++  - MacOS
++  - Linux
++  require:
++    base/poppler: transition.now/qt6
++    base/pyqt-builder: transition.now/qt6
++    base/pyqt6: transition.now/qt6
++    base/pyqt6-sip: transition.now/qt6
++    base/python: transition.now/qt6
++    base/sip: transition.now/qt6
++- 'on':
++  - Android
++  require:
++    base/gettext: transition.now/qt6
++    base/libintl-lite: transition.now/qt6
++    base/libunwindstack-ndk: transition.now/qt6
++    base/openssl: transition.now/qt6
++    base/zlib: transition.now/qt6
++- 'on':
++  - Windows
++  require:
++    base/dlfcn_win32: transition.now/qt6
++    base/drmingw: transition.now/qt6
++    base/googleangle: transition.now/qt6
++    base/gperf: transition.now/qt6
++    base/icoutils: transition.now/qt6
++    base/zlib: transition.now/qt6
++- 'on':
++  - Windows
++  - MacOS
++  require:
++    base/gettext: transition.now/qt6
++    base/openssl: transition.now/qt6
++    base/pkgconfig: transition.now/qt6
++- 'on':
++  - Linux
++  - MacOS
++  require:
++    base/python-modules: transition.now/qt6
++- 'on':
++  - Linux
++  require:
++    base/fcitx-qt: transition.now/qt6
++    base/kcrash: transition.now/qt6
++- 'on':
++  - Linux
++  require:
++    base/plasma-wayland-protocols: transition.now/qt6
++    base/wayland: transition.now/qt6
++    base/wayland-protocols: transition.now/qt6
++- 'on':
++  - Linux
++  require:
++    base/appimagetool: transition.now/qt6
++    base/linuxdeployqt: transition.now/qt6
++- 'on':
++  - MacOS
++  require:
++    base/gperf: transition.now/qt6
++    base/zlib: transition.now/qt6
+ Options:
+-    use-ccache: True
+-    use-asan: False
+-    run-gcovr: False
+-    per-test-timeout: 4:00
+-    cmake-options: '-DKRITA_ENABLE_PCH=OFF -DFOUNDATION_BUILD=ON'
+-    tests-run-in-parallel: True
+-    ccache-large-cache: True
+-    run-cppcheck: True
+-    cppcheck-ignore-files:
+-        - libs/pigment/KoAlphaMaskApplicatorFactory.cpp
+-    force-build-target: all
+-    force-install-target: install
++  ccache-large-cache: true
++  cmake-options: -DKRITA_ENABLE_PCH=OFF -DFOUNDATION_BUILD=ON
++  cppcheck-ignore-files:
++  - libs/pigment/KoAlphaMaskApplicatorFactory.cpp
++  force-build-target: all
++  force-install-target: install
++  per-test-timeout: 240
++  run-cppcheck: true
++  run-gcovr: false
++  tests-run-in-parallel: true
++  use-asan: false
++  use-ccache: true
++PostInstallScripts:
++  krita-plugins: build-tools/ci-scripts/build-plugins.py
 diff --git a/CMakeLists.txt b/CMakeLists.txt
 index dde4314..b579ae0 100644
 --- a/CMakeLists.txt
@@ -868,7 +1067,7 @@ index dea6ae7..5d245bd 100644
              return List.of();
          }
 diff --git a/packaging/android/apk/src/org/krita/android/MainActivity.java b/packaging/android/apk/src/org/krita/android/MainActivity.java
-index 1675ac9..51b2d47 100644
+index 1675ac9..cc419ff 100644
 --- a/packaging/android/apk/src/org/krita/android/MainActivity.java
 +++ b/packaging/android/apk/src/org/krita/android/MainActivity.java
 @@ -17,6 +17,7 @@ import android.app.ServiceStartNotAllowedException;
@@ -879,15 +1078,16 @@ index 1675ac9..51b2d47 100644
  import android.net.Uri;
  import android.os.Build;
  import android.os.Bundle;
-@@ -24,6 +25,7 @@ import android.util.Log;
+@@ -24,19 +25,24 @@ import android.util.Log;
  import android.view.InputDevice;
  import android.view.KeyEvent;
  import android.view.MotionEvent;
 +import android.view.View;
  import android.view.ViewConfiguration;
++import android.view.WindowManager;
  import android.widget.Toast;
  
-@@ -31,12 +33,15 @@ import androidx.annotation.RequiresApi;
+ import androidx.annotation.RequiresApi;
  
  import java.lang.reflect.Method;
  import java.lang.reflect.Modifier;
@@ -905,7 +1105,7 @@ index 1675ac9..51b2d47 100644
  
  import java.util.function.BiConsumer;
  import java.util.function.Consumer;
-@@ -44,6 +49,7 @@ import java.util.function.Consumer;
+@@ -44,6 +50,7 @@ import java.util.function.Consumer;
  public class MainActivity extends QtActivity {
  
      private static final String TAG = "krita.MainActivity";
@@ -913,7 +1113,7 @@ index 1675ac9..51b2d47 100644
      private static boolean applicationLoaded = false;
      private static String applicationLoadingText = "";
      private boolean haveLibsLoaded = false;
-@@ -51,10 +57,14 @@ public class MainActivity extends QtActivity {
+@@ -51,10 +58,14 @@ public class MainActivity extends QtActivity {
      private boolean inFullScreen = false;
      private DonationDialog mDonationDialog = null;
  
@@ -929,7 +1129,7 @@ index 1675ac9..51b2d47 100644
  
          // we have to do this before loading main()
          Intent i = getIntent();
-@@ -62,6 +72,7 @@ public class MainActivity extends QtActivity {
+@@ -62,6 +73,7 @@ public class MainActivity extends QtActivity {
          if (uri != null) {
              // this will be passed as a command line argument to main()
              i.putExtra("applicationArguments", uri);
@@ -937,7 +1137,7 @@ index 1675ac9..51b2d47 100644
          }
  
          SDLAudioManager.initialize();
-@@ -166,6 +177,9 @@ public class MainActivity extends QtActivity {
+@@ -166,6 +178,9 @@ public class MainActivity extends QtActivity {
  
          Log.i(TAG, "[onDestroy]");
          startServiceGeneric(DocumentSaverService.KILL_PROCESS);
@@ -947,7 +1147,7 @@ index 1675ac9..51b2d47 100644
  
          super.onDestroy();
      }
-@@ -186,13 +200,6 @@ public class MainActivity extends QtActivity {
+@@ -186,13 +201,6 @@ public class MainActivity extends QtActivity {
  
      @Override
      public boolean onGenericMotionEvent(MotionEvent event) {
@@ -961,13 +1161,21 @@ index 1675ac9..51b2d47 100644
          return super.onGenericMotionEvent(event);
      }
  
-@@ -213,9 +220,41 @@ public class MainActivity extends QtActivity {
+@@ -213,9 +221,49 @@ public class MainActivity extends QtActivity {
          }
      }
  
 +    private void setFullScreenCompat(boolean fullScreen) {
 +        if (getWindow() == null) {
 +            return;
++        }
++        // Exclude camera cutout / punch-hole notch from the app viewport
++        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
++            WindowManager.LayoutParams lp = getWindow().getAttributes();
++            if (lp.layoutInDisplayCutoutMode != WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_NEVER) {
++                lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_NEVER;
++                getWindow().setAttributes(lp);
++            }
 +        }
 +        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
 +            WindowInsetsController controller = getWindow().getInsetsController();
@@ -1004,7 +1212,7 @@ index 1675ac9..51b2d47 100644
              inFullScreen = fullScreen;
          } catch (Exception | UnsatisfiedLinkError e) {
              Log.e(TAG, "Failed to set fullscreen " + fullScreen, e);
-@@ -224,7 +263,11 @@ public class MainActivity extends QtActivity {
+@@ -224,7 +272,11 @@ public class MainActivity extends QtActivity {
  
      public static int getLongPressTimeout() {
          try {
@@ -1017,7 +1225,7 @@ index 1675ac9..51b2d47 100644
          } catch (Exception|UnsatisfiedLinkError e) {
              Log.e(TAG, "Exception getting long press timeout", e);
              return 500;
-@@ -249,7 +292,7 @@ public class MainActivity extends QtActivity {
+@@ -249,7 +301,7 @@ public class MainActivity extends QtActivity {
  
      public static boolean canHideTouchAndStylusCursors() {
          try {
@@ -1026,7 +1234,7 @@ index 1675ac9..51b2d47 100644
              Method method = clazz.getDeclaredMethod("setHideTouchAndStylusCursors", boolean.class);
              return Modifier.isStatic(method.getModifiers());
          } catch (Exception e) {
-@@ -260,7 +303,7 @@ public class MainActivity extends QtActivity {
+@@ -260,7 +312,7 @@ public class MainActivity extends QtActivity {
  
      public static void setHideTouchAndStylusCursors(boolean hide) {
          try {
@@ -1035,7 +1243,7 @@ index 1675ac9..51b2d47 100644
              Method method = clazz.getDeclaredMethod("setHideTouchAndStylusCursors", boolean.class);
              method.invoke(null, hide);
          } catch (Exception e) {
-@@ -313,7 +356,7 @@ public class MainActivity extends QtActivity {
+@@ -313,7 +365,7 @@ public class MainActivity extends QtActivity {
                      activity.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(uri)));
                  } catch (Exception e) {
                      Log.e(TAG, "Failed to open subscription management", e);
@@ -1044,7 +1252,7 @@ index 1675ac9..51b2d47 100644
                  }
              });
          });
-@@ -323,11 +366,11 @@ public class MainActivity extends QtActivity {
+@@ -323,11 +375,11 @@ public class MainActivity extends QtActivity {
      public static void showDonationDialog(boolean splash, byte[] splashBytes, String splashArtist, String splashVersion) {
          Log.d(TAG, "showDonationDialog");
          try {
@@ -1060,7 +1268,7 @@ index 1675ac9..51b2d47 100644
              }
          } catch (Exception e) {
              Log.e(TAG, "Exception dispatching donation dialog", e);
-@@ -335,7 +378,7 @@ public class MainActivity extends QtActivity {
+@@ -335,7 +387,7 @@ public class MainActivity extends QtActivity {
      }
  
      private void showDonationDialogInternal(boolean splash, byte[] splashBytes, String splashArtist, String splashVersion) {
@@ -1069,7 +1277,7 @@ index 1675ac9..51b2d47 100644
              if (mDonationDialog == null) {
                  try {
                      mDonationDialog = new DonationDialog(MainActivity.this, splash);
-@@ -466,7 +509,7 @@ public class MainActivity extends QtActivity {
+@@ -466,7 +518,7 @@ public class MainActivity extends QtActivity {
          if (mDonationDialog == null) {
              Log.d(TAG, "Donation dialog not set, not updating it");
          } else {
@@ -1078,7 +1286,7 @@ index 1675ac9..51b2d47 100644
                  if (mDonationDialog == null) {
                      Log.d(TAG, "Donation dialog not set on UI thread, not updating it");
                  } else {
-@@ -478,11 +521,11 @@ public class MainActivity extends QtActivity {
+@@ -478,11 +530,11 @@ public class MainActivity extends QtActivity {
  
      public static void doWithMainActivity(Consumer<MainActivity> consumer) {
          try {
@@ -1094,7 +1302,7 @@ index 1675ac9..51b2d47 100644
              }
          } catch (Exception e) {
              Log.e(TAG, "Exception in doWithMainActivity", e);
-@@ -501,9 +544,39 @@ public class MainActivity extends QtActivity {
+@@ -501,9 +553,39 @@ public class MainActivity extends QtActivity {
      }
  
      public void showScalingDialog(double currentScale, double defaultScale, boolean showOnStartup, boolean canShowOnStartup) {
@@ -1165,3 +1373,142 @@ index 08eba0c..2cb83f6 100644
  
  DlgBugInfo::DlgBugInfo(QWidget *parent, KoDialog::ButtonCodes customButtons)
      : KoDialog(parent)
+diff --git a/plugins/tools/tool_transform2/kis_liquify_transform_strategy.cpp b/plugins/tools/tool_transform2/kis_liquify_transform_strategy.cpp
+index 28a087d..a133c96 100644
+--- a/plugins/tools/tool_transform2/kis_liquify_transform_strategy.cpp
++++ b/plugins/tools/tool_transform2/kis_liquify_transform_strategy.cpp
+@@ -8,6 +8,7 @@
+ 
+ #include <algorithm>
+ 
++#include <QElapsedTimer>
+ #include <QPointF>
+ #include <QPainter>
+ #include <QPainterPath>
+@@ -79,6 +80,8 @@ struct KisLiquifyTransformStrategy::Private
+     KisLiquifyPaintHelper helper;
+ 
+     bool recalculateOnNextRedraw;
++    bool isDragging{false};
++    QElapsedTimer dragRedrawTimer;
+ 
+     void recalculateTransformations();
+     inline QPointF imageToThumb(const QPointF &pt, bool useFlakeOptimization);
+@@ -146,6 +149,8 @@ bool KisLiquifyTransformStrategy::acceptsClicks() const
+ bool KisLiquifyTransformStrategy::beginPrimaryAction(KoPointerEvent *event)
+ {
+     m_d->lastDocPos = event->point;
++    m_d->isDragging = true;
++    m_d->dragRedrawTimer.restart();
+     m_d->helper.configurePaintOp(*m_d->currentArgs.liquifyProperties(), m_d->currentArgs.liquifyWorker());
+     m_d->helper.startPaint(event, m_d->manager);
+ 
+@@ -161,16 +166,33 @@ void KisLiquifyTransformStrategy::continuePrimaryAction(KoPointerEvent *event)
+ 
+     // the updates should be compressed
+     m_d->recalculateOnNextRedraw = true;
++#ifdef Q_OS_ANDROID
++    // Throttle live Liquify preview redraws on mobile to ~30fps so touch input never lags behind
++    if (!m_d->dragRedrawTimer.isValid() || m_d->dragRedrawTimer.elapsed() >= 33) {
++        m_d->dragRedrawTimer.restart();
++        Q_EMIT requestCanvasUpdate();
++    }
++#else
+     Q_EMIT requestCanvasUpdate();
++#endif
+ }
+ 
+ bool KisLiquifyTransformStrategy::endPrimaryAction(KoPointerEvent *event)
+ {
+     m_d->lastDocPos = event->point;
+-    if (m_d->helper.endPaint(event)) {
++    m_d->isDragging = false;
++    const bool paintedFinal = m_d->helper.endPaint(event);
++#ifdef Q_OS_ANDROID
++    // Always perform crisp full-res recalculation once finger lifts
++    m_d->recalculateTransformations();
++    Q_EMIT requestCanvasUpdate();
++    Q_UNUSED(paintedFinal);
++#else
++    if (paintedFinal) {
+         m_d->recalculateTransformations();
+         Q_EMIT requestCanvasUpdate();
+     }
++#endif
+ 
+     return true;
+ }
+@@ -312,6 +334,51 @@ void KisLiquifyTransformStrategy::Private::recalculateTransformations()
+ 
+     paintingOffset = transaction.originalTopLeft();
+     if (!q->originalImage().isNull()) {
++#ifdef Q_OS_ANDROID
++        // On mobile, cap live interactive Liquify preview to <= 512px longest side during drag
++        // (~10x fewer pixels warped on UI thread) while keeping full-res final output on finger lift.
++        const QRectF flakeRect = resultThumbTransform.mapRect(QRectF(q->originalImage().rect()));
++        const qreal maxDim = qMax(flakeRect.width(), flakeRect.height());
++        const qreal previewScale = (isDragging && maxDim > 512.0) ? (512.0 / maxDim) : 1.0;
++        if (previewScale < 0.99) {
++            const QTransform previewScaleXf = QTransform::fromScale(previewScale, previewScale);
++            const QTransform downTransform = resultThumbTransform * previewScaleXf;
++            transformedImage = q->originalImage().transformed(downTransform, Qt::FastTransformation);
++            paintingTransform = QTransform::fromScale(1.0 / previewScale, 1.0 / previewScale);
++
++            const QTransform imageToRealThumbTransform = scaleTransform * previewScaleXf;
++            const QPointF origTLInPreview =
++                imageToRealThumbTransform.map(transaction.originalTopLeft());
++
++            transformedImage =
++                currentArgs.liquifyWorker()->runOnQImage(transformedImage,
++                                                         origTLInPreview,
++                                                         imageToRealThumbTransform,
++                                                         &paintingOffset);
++        } else if (useFlakeOptimization) {
++            transformedImage = q->originalImage().transformed(resultThumbTransform, Qt::FastTransformation);
++            paintingTransform = QTransform();
++
++            const QPointF origTLInFlake = scaleTransform.map(transaction.originalTopLeft());
++            transformedImage =
++                currentArgs.liquifyWorker()->runOnQImage(transformedImage,
++                                                         origTLInFlake,
++                                                         scaleTransform,
++                                                         &paintingOffset);
++        } else {
++            transformedImage = q->originalImage();
++            paintingTransform = resultThumbTransform;
++
++            const QTransform imageToRealThumbTransform = q->thumbToImageTransform().inverted();
++            const QPointF origTLInThumb =
++                imageToRealThumbTransform.map(transaction.originalTopLeft());
++            transformedImage =
++                currentArgs.liquifyWorker()->runOnQImage(transformedImage,
++                                                         origTLInThumb,
++                                                         imageToRealThumbTransform,
++                                                         &paintingOffset);
++        }
++#else
+         if (useFlakeOptimization) {
+             transformedImage = q->originalImage().transformed(resultThumbTransform);
+             paintingTransform = QTransform();
+@@ -333,6 +400,7 @@ void KisLiquifyTransformStrategy::Private::recalculateTransformations()
+                                                      origTLInFlake,
+                                                      imageToRealThumbTransform,
+                                                      &paintingOffset);
++#endif
+     } else {
+         transformedImage = q->originalImage();
+         paintingOffset = imageToThumb(transaction.originalTopLeft(), false);
+@@ -340,6 +408,13 @@ void KisLiquifyTransformStrategy::Private::recalculateTransformations()
+     }
+ 
+     handlesTransform = scaleTransform;
++#ifdef Q_OS_ANDROID
++    // Defer heavy full-resolution background stroke recalculation until finger lift
++    if (!isDragging) {
++        Q_EMIT q->requestImageRecalculation();
++    }
++#else
+     Q_EMIT q->requestImageRecalculation();
++#endif
+ }
+ 

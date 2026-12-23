@@ -20,9 +20,9 @@ Item {
         property bool active: false
         signal clicked()
 
-        implicitWidth: Math.max(46, lbl.implicitWidth + 16)
-        implicitHeight: 36
-        radius: 10
+        implicitWidth: Math.max(40, lbl.implicitWidth + 12)
+        implicitHeight: 34
+        radius: 9
         color: chipArea.pressed ? "#44FFFFFF" : (primary ? root.accent : (active ? "#333D8BFF" : "#1AFFFFFF"))
         border.width: active ? 1 : 0
         border.color: root.accent
@@ -44,27 +44,30 @@ Item {
     }
 
     Rectangle {
-        anchors.centerIn: parent
-        height: 48
-        width: Math.min(root.width - 8, barRow.implicitWidth + 18)
-        radius: 15
-        color: "#E8181820"
+        anchors.fill: parent
+        radius: 14
+        color: "#EC181820"
         border.width: 1
         border.color: "#33FFFFFF"
         clip: true
 
         Flickable {
+            id: chipFlick
             anchors.fill: parent
-            anchors.leftMargin: 9
-            anchors.rightMargin: 9
+            anchors.leftMargin: 8
+            anchors.rightMargin: 8
             contentWidth: barRow.implicitWidth
             contentHeight: height
+            flickableDirection: Flickable.HorizontalFlick
+            boundsBehavior: Flickable.StopAtBounds
+            pressDelay: 80
             clip: true
+            onContentXChanged: touchStudio.requestUiRepaint()
 
             RowLayout {
                 id: barRow
                 anchors.verticalCenter: parent.verticalCenter
-                spacing: 5
+                spacing: 4
 
                 // SELECTION MODE
                 ToolChip { visible: touchStudio.activeTool === "selection"; active: touchStudio.activeSelectionToolId === "KisToolSelectOutline"; label: "Freehand"; onClicked: touchStudio.selectSelectionMode("KisToolSelectOutline") }

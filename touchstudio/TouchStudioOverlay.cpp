@@ -15,6 +15,7 @@
 #include <QMdiArea>
 #include <QMdiSubWindow>
 #include <QMenuBar>
+#include <QPainter>
 #include <QPainterPath>
 #include <QQmlContext>
 #include <QQmlEngine>
@@ -61,6 +62,33 @@ void applyRoundedMask(QWidget *w, int radius)
     path.addRoundedRect(QRectF(0, 0, w->width(), w->height()), r, r);
     w->setMask(QRegion(path.toFillPolygon().toPolygon()));
 }
+
+// Lightweight translucent snap-zone preview highlight (zero QQmlEngine/FBO overhead)
+class SnapPreviewWidget : public QWidget
+{
+public:
+    explicit SnapPreviewWidget(QWidget *parent = nullptr)
+        : QWidget(parent)
+    {
+        setAutoFillBackground(false);
+        setAttribute(Qt::WA_TransparentForMouseEvents, true);
+        setAttribute(Qt::WA_NoSystemBackground, true);
+        setAttribute(Qt::WA_TranslucentBackground, true);
+        setAttribute(Qt::WA_AlwaysStackOnTop, true);
+        hide();
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        QRectF r = rect().adjusted(1.5, 1.5, -1.5, -1.5);
+        p.setBrush(QColor(61, 139, 255, 72));
+        p.setPen(QPen(QColor(61, 139, 255, 225), 2.5));
+        p.drawRoundedRect(r, 14.0, 14.0);
+    }
+};
 } // namespace
 
 TouchStudioOverlay::TouchStudioOverlay(KisViewManager *viewManager,
@@ -89,6 +117,8 @@ TouchStudioOverlay::TouchStudioOverlay(KisViewManager *viewManager,
         connect(m_controller, &TouchStudioController::leftHandedChanged,
                 this, &TouchStudioOverlay::updateGeometry);
         connect(m_controller, &TouchStudioController::toolbarLayoutChanged,
+                this, &TouchStudioOverlay::updateGeometry);
+        connect(m_controller, &TouchStudioController::snapPreviewChanged,
                 this, &TouchStudioOverlay::updateGeometry);
         connect(m_controller, &TouchStudioController::activePopoverChanged,
                 this, &TouchStudioOverlay::applyState);
@@ -189,6 +219,7 @@ void TouchStudioOverlay::ensureWidgetsCreated()
     m_contextToolBar = createOverlayWidget(QUrl(QStringLiteral("qrc:/touchstudio/qml/ContextToolBar.qml")), false, false);
     m_animationBar = createOverlayWidget(QUrl(QStringLiteral("qrc:/touchstudio/qml/AnimationBar.qml")), false, false);
     m_restorePill = createOverlayWidget(QUrl(QStringLiteral("qrc:/touchstudio/qml/RestorePill.qml")), false, false);
+    m_snapPreview = new SnapPreviewWidget(m_mainWindow);
 }
 
 QWidget *TouchStudioOverlay::activePopoverWidget() const
@@ -241,6 +272,8 @@ bool TouchStudioOverlay::eventFilter(QObject *watched, QEvent *event)
                                                && dock->objectName() == QLatin1String("sharedtooldocker");
                     isDesktopChrome = !allowToolOpts;
                 } else if (qobject_cast<QTabBar *>(w) && qobject_cast<QMdiArea *>(w->parentWidget())) {
+                    isDesktopChrome = true;
+                } else if (w->inherits("KisSelectionActionsPanel")) {
                     isDesktopChrome = true;
                 }
                 if (isDesktopChrome) {
@@ -600,17 +633,26 @@ void TouchStudioOverlay::updateGeometry()
     const bool dockLeft = (edge == QStringLiteral("left"));
     const bool dockRight = (edge == QStringLiteral("right"));
     const bool dockBottom = (edge == QStringLiteral("bottom"));
-    const bool dockVertical = dockLeft || dockRight;
+    const bool dockFloat = (edge == QStringLiteral("float"));
+    const bool dockVertical = dockLeft || dockRight || (dockFloat && m_controller->floatVertical());
 
     const int topBarH = compact ? 48 : 54;
     const int sideDockW = compact ? 52 : 58;
     const int animH = compact ? 52 : 58;
     const int topBarW = qMax(240, W - margin * 2);
+    const int floatW = qMax(240, W - margin * 4);
+    const int floatH = qMin(460, qMax(260, H - margin * 4 - bottomSafeMargin));
     const int baseDockY = dockBottom ? (H - topBarH - bottomSafeMargin) : margin;
     const int topBarY = qBound(margin, baseDockY + m_controller->topBarOffsetY(), qMax(margin, H - topBarH - bottomSafeMargin));
 
     QRect dockRect;
-    if (dockLeft) {
+    if (dockFloat) {
+        const int fw = m_controller->floatVertical() ? sideDockW : floatW;
+        const int fh = m_controller->floatVertical() ? floatH : topBarH;
+        const int fx = qBound(margin, m_controller->topBarOffsetX(), qMax(margin, W - fw - margin));
+        const int fy = qBound(margin, m_controller->topBarOffsetY(), qMax(margin, H - fh - bottomSafeMargin));
+        dockRect = QRect(fx, fy, fw, fh);
+    } else if (dockLeft) {
         const int dockH = qMax(200, H - margin - bottomSafeMargin - (m_controller->animationAssistVisible() ? (animH + margin) : 0));
         dockRect = QRect(margin, margin, sideDockW, dockH);
     } else if (dockRight) {
@@ -621,6 +663,34 @@ void TouchStudioOverlay::updateGeometry()
     }
     m_topBar->setGeometry(dockRect);
     applyRoundedMask(m_topBar, (!dockVertical && ultraCompact) ? 12 : 15);
+
+    // Live edge-snap preview highlight while dragging floating toolbar near an edge
+    if (m_snapPreview) {
+        const QString snapEdge = (m_controller->touchStudioEnabled() && m_controller->hudVisible())
+                                     ? m_controller->snapPreviewEdge()
+                                     : QString();
+        if (snapEdge.isEmpty()) {
+            m_snapPreview->hide();
+        } else {
+            const int dockH = qMax(200, H - margin - bottomSafeMargin - (m_controller->animationAssistVisible() ? (animH + margin) : 0));
+            QRect previewRect;
+            if (snapEdge == QStringLiteral("top")) {
+                previewRect = QRect(margin, margin, topBarW, topBarH);
+            } else if (snapEdge == QStringLiteral("bottom")) {
+                previewRect = QRect(margin, H - topBarH - bottomSafeMargin, topBarW, topBarH);
+            } else if (snapEdge == QStringLiteral("left")) {
+                previewRect = QRect(margin, margin, sideDockW, dockH);
+            } else if (snapEdge == QStringLiteral("right")) {
+                previewRect = QRect(W - sideDockW - margin, margin, sideDockW, dockH);
+            }
+            m_snapPreview->setGeometry(previewRect);
+            applyRoundedMask(m_snapPreview, 15);
+            m_snapPreview->show();
+            m_snapPreview->raise();
+            m_topBar->raise();
+            m_snapPreview->update();
+        }
+    }
 
     // Compact floating Undo / Redo / History / Radial pill (draggable anywhere, above Android gesture bar!)
     const int pillW = 212;
@@ -738,7 +808,7 @@ void TouchStudioOverlay::updateGeometry()
 
     // ONLY exclude vertical left/right side dock from Android back-edge gesture;
     // NEVER exclude the bottom bar so Android's bottom recent-apps swipe stays 100% free!
-    if (m_controller->touchStudioEnabled() && m_controller->hudVisible() && dockVertical) {
+    if (m_controller->touchStudioEnabled() && m_controller->hudVisible() && (dockLeft || dockRight)) {
         updateAndroidEdgeExclusion(dockRect);
     } else {
         updateAndroidEdgeExclusion(QRect());

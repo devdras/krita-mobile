@@ -409,7 +409,8 @@ Item {
                                     { id: "top", label: "Top" },
                                     { id: "bottom", label: "Bottom" },
                                     { id: "left", label: "Left" },
-                                    { id: "right", label: "Right" }
+                                    { id: "right", label: "Right" },
+                                    { id: "float", label: "Float" }
                                 ]
                                 Rectangle {
                                     Layout.fillWidth: true
@@ -420,7 +421,7 @@ Item {
                                         anchors.centerIn: parent
                                         text: modelData.label
                                         color: touchStudio.dockEdge === modelData.id ? "#FFFFFF" : "#C8C8DA"
-                                        font.pixelSize: 12
+                                        font.pixelSize: 11
                                         font.bold: touchStudio.dockEdge === modelData.id
                                     }
                                     MouseArea {
@@ -431,6 +432,13 @@ Item {
                             }
                         }
                     }
+                }
+
+                MenuRow {
+                    title: "Rotate Floating Toolbar"
+                    badge: touchStudio.floatVertical ? "VERTICAL" : "HORIZONTAL"
+                    active: touchStudio.dockEdge === "float"
+                    onTriggered: touchStudio.toggleFloatOrientation()
                 }
 
                 MenuRow {
