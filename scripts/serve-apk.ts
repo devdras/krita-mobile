@@ -1,4 +1,4 @@
-import { existsSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -7,6 +7,15 @@ const apkPath = path.resolve(
   process.env.APK_PATH ?? path.join(rootDir, "dist", "latest.apk"),
 );
 const port = Number(process.env.APK_PORT ?? process.env.PORT ?? 8420);
+const androidAbi = process.env.ANDROID_ABI ?? "arm64-v8a";
+
+function readDownloadFilename(): string {
+  const verPath = path.join(rootDir, "VERSION");
+  const ver = existsSync(verPath)
+    ? readFileSync(verPath, "utf8").trim()
+    : "latest";
+  return `krita-touch-${ver || "latest"}-android-${androidAbi}.apk`;
+}
 
 interface ApkMeta {
   exists: boolean;
@@ -63,6 +72,7 @@ function getLanIp(): string {
 }
 
 function renderPortal(meta: ApkMeta): string {
+  const filename = readDownloadFilename();
   const href = `/latest.apk?v=${meta.mtimeMs}`;
   return `<!doctype html>
 <html lang="en">
@@ -153,7 +163,7 @@ function renderPortal(meta: ApkMeta): string {
              <div class="row"><span class="k">Last updated</span><span class="v">${meta.builtAt} (${meta.age})</span></div>
              <div class="row"><span class="k">APK size</span><span class="v">${meta.sizeMb} MB</span></div>
            </div>
-           <a class="btn" href="${href}">Download latest.apk</a>`
+           <a class="btn" href="${href}">Download ${filename}</a>`
         : `<div class="err">No APK built yet. Waiting for dist/latest.apk...</div>`
     }
     <div class="foot">Refresh this page after each build for the newest APK.</div>
@@ -180,10 +190,11 @@ const server = Bun.serve({
         return new Response("APK not built yet", { status: 404 });
       }
       const file = Bun.file(apkPath);
+      const filename = readDownloadFilename();
       return new Response(file, {
         headers: {
           "Content-Type": "application/vnd.android.package-archive",
-          "Content-Disposition": 'attachment; filename="krita-touchstudio-latest.apk"',
+          "Content-Disposition": `attachment; filename="${filename}"`,
           "Cache-Control": "no-store, must-revalidate",
         },
       });

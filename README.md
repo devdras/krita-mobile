@@ -124,7 +124,7 @@ cd krita-mobile
 ./scripts/build-apk-qt6.sh all
 ```
 
-When finished, the signed debug APK is written to `dist/krita-touch-<version>.apk` and `dist/latest.apk`.
+When finished, the signed debug APK is written to `dist/krita-touch-<version>-android-arm64-v8a.apk` and `dist/latest.apk`.
 
 ### Fast Incremental Rebuilds (~30s – 1 min!)
 

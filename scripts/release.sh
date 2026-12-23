@@ -6,7 +6,8 @@ REPO="devdras/krita-mobile"
 GH_USER="devdras"
 APP_VERSION="${1:-$(cat "${ROOT_DIR}/VERSION" | tr -d '[:space:]')}"
 shift || true
-APK_FILE="${ROOT_DIR}/dist/krita-touch-${APP_VERSION}.apk"
+ANDROID_ABI="${ANDROID_ABI:-arm64-v8a}"
+APK_FILE="${ROOT_DIR}/dist/krita-touch-${APP_VERSION}-android-${ANDROID_ABI}.apk"
 
 if [[ ! -f "${APK_FILE}" ]]; then
     if [[ -f "${ROOT_DIR}/dist/latest.apk" ]]; then

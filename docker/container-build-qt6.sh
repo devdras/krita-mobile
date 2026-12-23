@@ -74,8 +74,9 @@ copy_apk_output() {
         echo "ERROR: No APK found in ${apk_out}/build/outputs/apk" >&2
         exit 1
     fi
-    local app_version="${KRITA_MOBILE_VERSION:-0.11.0}"
-    local versioned_apk="/dist/krita-touch-${app_version}.apk"
+    local app_version="${KRITA_MOBILE_VERSION:-0.16.0}"
+    local apk_abi="${KDECI_ANDROID_ABI:-arm64-v8a}"
+    local versioned_apk="/dist/krita-touch-${app_version}-android-${apk_abi}.apk"
     cp -f "${apk_found}" "${versioned_apk}"
     cp -f "${apk_found}" /dist/latest.apk
     echo "==> Copied Qt6 APK to ${versioned_apk} and /dist/latest.apk ($(du -h "${versioned_apk}" | awk '{print $1}'))"
