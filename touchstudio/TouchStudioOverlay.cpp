@@ -46,23 +46,9 @@ using QJniObject = QAndroidJniObject;
 #include <kis_action.h>
 #include <kis_action_manager.h>
 #include <kis_canvas2.h>
+#include <kis_config_notifier.h>
 
 namespace {
-void applyRoundedMask(QWidget *w, int radius)
-{
-    if (!w || w->width() <= 0 || w->height() <= 0) {
-        return;
-    }
-    if (radius <= 0) {
-        w->clearMask();
-        return;
-    }
-    QPainterPath path;
-    const int r = qMin(radius, qMin(w->width(), w->height()) / 2);
-    path.addRoundedRect(QRectF(0, 0, w->width(), w->height()), r, r);
-    w->setMask(QRegion(path.toFillPolygon().toPolygon()));
-}
-
 // Lightweight translucent snap-zone preview highlight (zero QQmlEngine/FBO overhead)
 class SnapPreviewWidget : public QWidget
 {
@@ -171,6 +157,9 @@ KisQQuickWidget *TouchStudioOverlay::createOverlayWidget(const QUrl &qmlUrl, boo
 {
     auto *w = new KisQQuickWidget(m_mainWindow);
     if (!opaque) {
+        // Prevent KisQQuickWidget::updatePaletteFromConfig from resetting clearColor to opaque gray
+        disconnect(KisConfigNotifier::instance(), SIGNAL(signalColorThemeChanged(QString)),
+                   w, SLOT(updatePaletteFromConfig()));
         w->setAutoFillBackground(false);
         w->setAttribute(Qt::WA_NoSystemBackground, true);
         w->setAttribute(Qt::WA_OpaquePaintEvent, false);
@@ -627,7 +616,6 @@ void TouchStudioOverlay::updateGeometry()
 
     // In Desktop Mode, sit cleanly inside the empty top-right of QMenuBar (zero toolbar overlap)
     m_modeSwitchPill->setGeometry(qMax(margin, W - 96 - margin), 2, 96, 28);
-    applyRoundedMask(m_modeSwitchPill, 14);
 
     const QString edge = m_controller->dockEdge();
     const bool dockLeft = (edge == QStringLiteral("left"));
@@ -662,7 +650,6 @@ void TouchStudioOverlay::updateGeometry()
         dockRect = QRect(margin, topBarY, topBarW, topBarH);
     }
     m_topBar->setGeometry(dockRect);
-    applyRoundedMask(m_topBar, (!dockVertical && ultraCompact) ? 12 : 15);
 
     // Live edge-snap preview highlight while dragging floating toolbar near an edge
     if (m_snapPreview) {
@@ -684,7 +671,6 @@ void TouchStudioOverlay::updateGeometry()
                 previewRect = QRect(W - sideDockW - margin, margin, sideDockW, dockH);
             }
             m_snapPreview->setGeometry(previewRect);
-            applyRoundedMask(m_snapPreview, 15);
             m_snapPreview->show();
             m_snapPreview->raise();
             m_topBar->raise();
@@ -707,7 +693,6 @@ void TouchStudioOverlay::updateGeometry()
     const int sideY = qBound(margin, bottomStackY + m_controller->sideBarOffsetY(), qMax(margin, H - pillH - bottomSafeMargin));
     const QRect sideRect(sideX, sideY, pillW, pillH);
     m_sideBar->setGeometry(sideRect);
-    applyRoundedMask(m_sideBar, 14);
 
     // Compute popover anchor region strictly clamped inside screen bounds for top/bottom/left/right docks
     int popLeftMin = margin;
@@ -750,7 +735,6 @@ void TouchStudioOverlay::updateGeometry()
     // Position the single shared popover host to match the active popover
     const QString pop = m_controller->activePopover();
     QRect popRect = calcPopRect(compact ? maxPopW : 310, qBound(280, int(H * 0.72), 480), false);
-    int popRadius = 18;
     if (pop == QStringLiteral("wrench")) {
         const int wrenchH = qBound(280, int(H * 0.72), 480);
         if (!m_controller->touchStudioEnabled()) {
@@ -777,7 +761,6 @@ void TouchStudioOverlay::updateGeometry()
     } else if (pop == QStringLiteral("radial")) {
         const int radialSz = qMin(264, qMin(W, H) - margin * 4);
         popRect = QRect((W - radialSz) / 2, (H - radialSz) / 2, radialSz, radialSz);
-        popRadius = radialSz / 2;
     } else if (pop == QStringLiteral("history")) {
         const int histW = qMin(compact ? maxPopW : 290, W - margin * 2);
         const int histH = qMin(340, qMax(180, H - margin - bottomSafeMargin - pillH - 16));
@@ -788,11 +771,9 @@ void TouchStudioOverlay::updateGeometry()
         popRect = QRect(histX, histY, histW, histH);
     }
     m_popoverHost->setGeometry(popRect);
-    applyRoundedMask(m_popoverHost, popRadius);
 
     const int animW = qMax(240, W - margin * 2);
     m_animationBar->setGeometry(margin, H - animH - bottomSafeMargin, animW, animH);
-    applyRoundedMask(m_animationBar, 15);
 
     const int ctxH = compact ? 46 : 54;
     const int ctxW = qMin(maxPopW, 780);
@@ -800,11 +781,9 @@ void TouchStudioOverlay::updateGeometry()
                               ? (bottomStackY - ctxH - 6)
                               : (m_controller->animationAssistVisible() ? (H - animH - bottomSafeMargin - margin - ctxH) : (H - ctxH - bottomSafeMargin));
     m_contextToolBar->setGeometry(popLeftMin + (maxPopW - ctxW) / 2, qMax(margin, ctxBottom), ctxW, ctxH);
-    applyRoundedMask(m_contextToolBar, 14);
 
     const int pillSize = compact ? 42 : 46;
     m_restorePill->setGeometry(W - pillSize - margin, margin, pillSize, pillSize);
-    applyRoundedMask(m_restorePill, pillSize / 2);
 
     // ONLY exclude vertical left/right side dock from Android back-edge gesture;
     // NEVER exclude the bottom bar so Android's bottom recent-apps swipe stays 100% free!

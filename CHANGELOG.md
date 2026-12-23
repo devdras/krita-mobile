@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.0 — 2026-12-23
+- **Fixed Pinch-to-Zoom & 2-Finger Pan Regression:** Cancels premature 1-finger touch stroke and hands off cleanly to 2-finger pinch/zoom/pan whenever a 2nd finger lands, plus raised Android 1-finger stroke start slop from `1px` to `6px` to ignore micro-jitter (#21).
+- **Smooth Anti-Aliased Panel Corners:** Disconnected `KisQQuickWidget::updatePaletteFromConfig` from resetting `clearColor` to opaque gray and removed the jagged 1-bit `QWidget::setMask`, restoring silky-smooth native OpenGL rounded corners (#22).
+- **Cropped App Below Camera Cutout:** Added `res/values-v28/styles.xml` (`windowLayoutInDisplayCutoutMode = never`, black status/nav bars) and `setDecorFitsSystemWindows(true)` in `MainActivity` so Android crops the viewport cleanly below the front-facing camera (#23).
+
 ## 0.8.0 — 2026-12-23
 - **Free-Floating Toolbar + Live Snap Preview + Rotate:** Toolbar now floats freely wherever dropped unless dragged into a `Top / Bottom / Left / Right` edge snap zone, showing a translucent blue edge-snap preview highlight while dragging. Added `Float` and `Rotate Floating Toolbar` (`Horizontal` ↔ `Vertical`) in `Menu → Prefs` (#18).
 - **Camera Cutout Exclusion:** Set `LAYOUT_IN_DISPLAY_CUTOUT_MODE_NEVER` in Android `MainActivity` so the app viewport excludes the camera punch-hole/notch area (#18).

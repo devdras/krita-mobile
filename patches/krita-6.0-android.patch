@@ -674,7 +674,7 @@ index 7158848..d2c033a 100644
  #elif FF_API_AVIO_WRITE_NONCONST
  using WriteAvioPacketBuf = uint8_t *;
 diff --git a/libs/ui/input/kis_input_manager.cpp b/libs/ui/input/kis_input_manager.cpp
-index 78655f9..542c7a1 100644
+index 78655f9..ff733bd 100644
 --- a/libs/ui/input/kis_input_manager.cpp
 +++ b/libs/ui/input/kis_input_manager.cpp
 @@ -639,11 +639,18 @@ bool KisInputManager::eventFilterImpl(QEvent * event)
@@ -713,6 +713,39 @@ index 78655f9..542c7a1 100644
          retval = true;
          event->setAccepted(true);
  
+@@ -970,13 +984,29 @@ bool KisInputManager::handleTouchBegin(QTouchEvent *touchEvent)
+ 
+ bool KisInputManager::handleTouchUpdate(QTouchEvent *touchEvent)
+ {
++    const int pointCount = touchEvent->touchPoints().count();
++#ifdef Q_OS_ANDROID
++    // If a 2nd finger lands after Finger 1 jittered into a premature touch stroke,
++    // immediately cancel the stroke and hand off cleanly to 2-finger pinch-zoom / pan!
++    if (pointCount >= 2 && d->touchStrokeStarted) {
++        d->matcher.buttonReleased(Qt::LeftButton, touchEvent);
++        d->touchStrokeStarted = false;
++        d->touchStrokeBlocked = true;
++        d->startingPos = {0, 0};
++        d->previousPos = {0, 0};
++        d->matcher.touchBeginEvent(touchEvent);
++    }
++    const qreal touchStrokeSlop = 6.0;
++#else
++    const qreal touchStrokeSlop = 1.0;
++#endif
+     QPointF currentPos = touchEvent->touchPoints().at(0).pos();
+     if (d->touchStrokeStarted
+         || (!d->touchStrokeBlocked
+             && !KisConfig(true).disableTouchOnCanvas() && !d->touchHasBlockedPressEvents
+-            && touchEvent->touchPoints().count() == 1 && touchEvent->touchPointStates() != Qt::TouchPointStationary
+-            && (qAbs(currentPos.x() - d->previousPos.x()) > 1 // stop wobbliness which Qt sends us
+-                || qAbs(currentPos.y() - d->previousPos.y()) > 1))) {
++            && pointCount == 1 && touchEvent->touchPointStates() != Qt::TouchPointStationary
++            && (qAbs(currentPos.x() - d->previousPos.x()) > touchStrokeSlop // stop wobbliness which Qt sends us
++                || qAbs(currentPos.y() - d->previousPos.y()) > touchStrokeSlop))) {
+         d->previousPos = currentPos;
+         if (!d->touchStrokeStarted) {
+             // we start it here not in TouchBegin, because Qt::TouchPointStationary doesn't work with hpdi devices.
 diff --git a/libs/ui/opengl/kis_opengl.h b/libs/ui/opengl/kis_opengl.h
 index e0616db..fb221c7 100644
 --- a/libs/ui/opengl/kis_opengl.h
@@ -938,6 +971,24 @@ index 0000000..16a5fac
 +        android:gravity="center"
 +        android:drawable="@mipmap/ic_launcher_round" />
 +</layer-list>
+diff --git a/packaging/android/apk/res/values-v28/styles.xml b/packaging/android/apk/res/values-v28/styles.xml
+new file mode 100644
+index 0000000..6f8e465
+--- /dev/null
++++ b/packaging/android/apk/res/values-v28/styles.xml
+@@ -0,0 +1,12 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++    <style name="DefaultTheme" parent="android:Theme.Material">
++        <item name="android:windowBackground">@drawable/splash_launch</item>
++        <item name="android:windowSplashScreenBackground">@color/splash_bg</item>
++        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher_round</item>
++        <item name="android:windowOptOutEdgeToEdgeEnforcement">true</item>
++        <item name="android:windowLayoutInDisplayCutoutMode">never</item>
++        <item name="android:statusBarColor">#000000</item>
++        <item name="android:navigationBarColor">#000000</item>
++    </style>
++</resources>
 diff --git a/packaging/android/apk/res/values/colors.xml b/packaging/android/apk/res/values/colors.xml
 new file mode 100644
 index 0000000..f139385
@@ -1067,7 +1118,7 @@ index dea6ae7..5d245bd 100644
              return List.of();
          }
 diff --git a/packaging/android/apk/src/org/krita/android/MainActivity.java b/packaging/android/apk/src/org/krita/android/MainActivity.java
-index 1675ac9..cc419ff 100644
+index 1675ac9..9119460 100644
 --- a/packaging/android/apk/src/org/krita/android/MainActivity.java
 +++ b/packaging/android/apk/src/org/krita/android/MainActivity.java
 @@ -17,6 +17,7 @@ import android.app.ServiceStartNotAllowedException;
@@ -1137,7 +1188,24 @@ index 1675ac9..cc419ff 100644
          }
  
          SDLAudioManager.initialize();
-@@ -166,6 +178,9 @@ public class MainActivity extends QtActivity {
+@@ -69,6 +81,16 @@ public class MainActivity extends QtActivity {
+         SDLAudioManager.nativeSetupJNI();
+ 
+         super.onCreate(savedInstanceState);
++        if (getWindow() != null) {
++            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
++                WindowManager.LayoutParams lp = getWindow().getAttributes();
++                lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_NEVER;
++                getWindow().setAttributes(lp);
++            }
++            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
++                getWindow().setDecorFitsSystemWindows(true);
++            }
++        }
+         Log.i(TAG, "TouchSlop: " + ViewConfiguration.get(this).getScaledTouchSlop());
+         Log.i(TAG, "LibsLoaded");
+         haveLibsLoaded = true;
+@@ -166,6 +188,9 @@ public class MainActivity extends QtActivity {
  
          Log.i(TAG, "[onDestroy]");
          startServiceGeneric(DocumentSaverService.KILL_PROCESS);
@@ -1147,7 +1215,7 @@ index 1675ac9..cc419ff 100644
  
          super.onDestroy();
      }
-@@ -186,13 +201,6 @@ public class MainActivity extends QtActivity {
+@@ -186,13 +211,6 @@ public class MainActivity extends QtActivity {
  
      @Override
      public boolean onGenericMotionEvent(MotionEvent event) {
@@ -1161,7 +1229,7 @@ index 1675ac9..cc419ff 100644
          return super.onGenericMotionEvent(event);
      }
  
-@@ -213,9 +221,49 @@ public class MainActivity extends QtActivity {
+@@ -213,9 +231,54 @@ public class MainActivity extends QtActivity {
          }
      }
  
@@ -1169,7 +1237,7 @@ index 1675ac9..cc419ff 100644
 +        if (getWindow() == null) {
 +            return;
 +        }
-+        // Exclude camera cutout / punch-hole notch from the app viewport
++        // Crop the app viewport strictly below the front-facing camera cutout & inside safe system area
 +        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
 +            WindowManager.LayoutParams lp = getWindow().getAttributes();
 +            if (lp.layoutInDisplayCutoutMode != WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_NEVER) {
@@ -1178,6 +1246,11 @@ index 1675ac9..cc419ff 100644
 +            }
 +        }
 +        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
++            // Keep decor fitting system windows so Android letterboxes the camera cutout in black
++            // instead of extending the canvas/HUD behind the camera punch-hole or system bars.
++            getWindow().setDecorFitsSystemWindows(true);
++            getWindow().setStatusBarColor(android.graphics.Color.BLACK);
++            getWindow().setNavigationBarColor(android.graphics.Color.BLACK);
 +            WindowInsetsController controller = getWindow().getInsetsController();
 +            if (controller != null) {
 +                if (fullScreen) {
@@ -1212,7 +1285,7 @@ index 1675ac9..cc419ff 100644
              inFullScreen = fullScreen;
          } catch (Exception | UnsatisfiedLinkError e) {
              Log.e(TAG, "Failed to set fullscreen " + fullScreen, e);
-@@ -224,7 +272,11 @@ public class MainActivity extends QtActivity {
+@@ -224,7 +287,11 @@ public class MainActivity extends QtActivity {
  
      public static int getLongPressTimeout() {
          try {
@@ -1225,7 +1298,7 @@ index 1675ac9..cc419ff 100644
          } catch (Exception|UnsatisfiedLinkError e) {
              Log.e(TAG, "Exception getting long press timeout", e);
              return 500;
-@@ -249,7 +301,7 @@ public class MainActivity extends QtActivity {
+@@ -249,7 +316,7 @@ public class MainActivity extends QtActivity {
  
      public static boolean canHideTouchAndStylusCursors() {
          try {
@@ -1234,7 +1307,7 @@ index 1675ac9..cc419ff 100644
              Method method = clazz.getDeclaredMethod("setHideTouchAndStylusCursors", boolean.class);
              return Modifier.isStatic(method.getModifiers());
          } catch (Exception e) {
-@@ -260,7 +312,7 @@ public class MainActivity extends QtActivity {
+@@ -260,7 +327,7 @@ public class MainActivity extends QtActivity {
  
      public static void setHideTouchAndStylusCursors(boolean hide) {
          try {
@@ -1243,7 +1316,7 @@ index 1675ac9..cc419ff 100644
              Method method = clazz.getDeclaredMethod("setHideTouchAndStylusCursors", boolean.class);
              method.invoke(null, hide);
          } catch (Exception e) {
-@@ -313,7 +365,7 @@ public class MainActivity extends QtActivity {
+@@ -313,7 +380,7 @@ public class MainActivity extends QtActivity {
                      activity.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(uri)));
                  } catch (Exception e) {
                      Log.e(TAG, "Failed to open subscription management", e);
@@ -1252,7 +1325,7 @@ index 1675ac9..cc419ff 100644
                  }
              });
          });
-@@ -323,11 +375,11 @@ public class MainActivity extends QtActivity {
+@@ -323,11 +390,11 @@ public class MainActivity extends QtActivity {
      public static void showDonationDialog(boolean splash, byte[] splashBytes, String splashArtist, String splashVersion) {
          Log.d(TAG, "showDonationDialog");
          try {
@@ -1268,7 +1341,7 @@ index 1675ac9..cc419ff 100644
              }
          } catch (Exception e) {
              Log.e(TAG, "Exception dispatching donation dialog", e);
-@@ -335,7 +387,7 @@ public class MainActivity extends QtActivity {
+@@ -335,7 +402,7 @@ public class MainActivity extends QtActivity {
      }
  
      private void showDonationDialogInternal(boolean splash, byte[] splashBytes, String splashArtist, String splashVersion) {
@@ -1277,7 +1350,7 @@ index 1675ac9..cc419ff 100644
              if (mDonationDialog == null) {
                  try {
                      mDonationDialog = new DonationDialog(MainActivity.this, splash);
-@@ -466,7 +518,7 @@ public class MainActivity extends QtActivity {
+@@ -466,7 +533,7 @@ public class MainActivity extends QtActivity {
          if (mDonationDialog == null) {
              Log.d(TAG, "Donation dialog not set, not updating it");
          } else {
@@ -1286,7 +1359,7 @@ index 1675ac9..cc419ff 100644
                  if (mDonationDialog == null) {
                      Log.d(TAG, "Donation dialog not set on UI thread, not updating it");
                  } else {
-@@ -478,11 +530,11 @@ public class MainActivity extends QtActivity {
+@@ -478,11 +545,11 @@ public class MainActivity extends QtActivity {
  
      public static void doWithMainActivity(Consumer<MainActivity> consumer) {
          try {
@@ -1302,7 +1375,7 @@ index 1675ac9..cc419ff 100644
              }
          } catch (Exception e) {
              Log.e(TAG, "Exception in doWithMainActivity", e);
-@@ -501,9 +553,39 @@ public class MainActivity extends QtActivity {
+@@ -501,9 +568,39 @@ public class MainActivity extends QtActivity {
      }
  
      public void showScalingDialog(double currentScale, double defaultScale, boolean showOnStartup, boolean canShowOnStartup) {
