@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.13.1 — 2026-12-23
+- **Fixed Remaining Intermittent Pinch-to-Zoom Drops:**
+  - Reset `moveEventCompressor` when a 2nd finger cancels a 1-finger stroke or touch-hold buffer so stale queued 1-finger `TouchUpdate` events can never abort an active 2-finger pinch.
+  - Force-cleaned any leftover `touchShortcut` / `runningShortcut` on `TouchBegin` and force-ended any active `runningShortcut` whenever 2 fingers drag (with crisp `4px` threshold).
+
 ## 0.13.0 — 2026-12-23
 - **Overhauled Android Multi-Touch Pinch-to-Zoom, Pan & Rotate (Krita 5.2 Parity + Procreate Smoothness):**
   - Eliminated Qt 6 Android synthetic mouse leaks during touch gestures when Finger Painting is OFF (`blockMouseEvents()` + always accepting `TouchBegin`/`TouchUpdate`/`TouchEnd` on Android).

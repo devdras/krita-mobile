@@ -674,7 +674,7 @@ index 7158848..d2c033a 100644
  #elif FF_API_AVIO_WRITE_NONCONST
  using WriteAvioPacketBuf = uint8_t *;
 diff --git a/libs/ui/input/kis_input_manager.cpp b/libs/ui/input/kis_input_manager.cpp
-index 78655f9..54aa274 100644
+index 78655f9..aaa197a 100644
 --- a/libs/ui/input/kis_input_manager.cpp
 +++ b/libs/ui/input/kis_input_manager.cpp
 @@ -639,11 +639,18 @@ bool KisInputManager::eventFilterImpl(QEvent * event)
@@ -752,7 +752,7 @@ index 78655f9..54aa274 100644
          if (!d->touchStrokeStarted && !d->touchStrokeBlocked) {
              d->touchStrokeBlocked = d->lastPointCount > 1;
          }
-@@ -791,6 +822,17 @@ bool KisInputManager::eventFilterImpl(QEvent * event)
+@@ -791,6 +822,18 @@ bool KisInputManager::eventFilterImpl(QEvent * event)
              d->cancelTouchHoldTimer();
              retval = d->matcher.touchEndEvent(touchEvent);
          } else {
@@ -763,6 +763,7 @@ index 78655f9..54aa274 100644
 +            if (activePointCount >= 2 && d->isPendingTouchHold()) {
 +                d->cancelTouchHoldTimer();
 +                d->clearBufferedTouchEvents();
++                d->resetCompressor();
 +                d->touchStrokeBlocked = true;
 +                handleTouchBegin(touchEvent);
 +                retval = handleTouchUpdate(touchEvent);
@@ -770,7 +771,7 @@ index 78655f9..54aa274 100644
  #endif
              // Touch hold shortcuts need to buffer events, see TouchBegin.
              if (touchHoldBufferUpdate(touchEvent)) {
-@@ -802,8 +844,12 @@ bool KisInputManager::eventFilterImpl(QEvent * event)
+@@ -802,8 +845,12 @@ bool KisInputManager::eventFilterImpl(QEvent * event)
          }
  #endif
          // if the event isn't handled, Qt starts to send MouseEvents
@@ -783,7 +784,7 @@ index 78655f9..54aa274 100644
  
          event->accept();
          break;
-@@ -843,8 +889,12 @@ bool KisInputManager::eventFilterImpl(QEvent * event)
+@@ -843,8 +890,12 @@ bool KisInputManager::eventFilterImpl(QEvent * event)
          d->touchStrokeBlocked = false;
  
          // if the event isn't handled, Qt starts to send MouseEvents
@@ -796,7 +797,7 @@ index 78655f9..54aa274 100644
  
          event->accept();
          break;
-@@ -970,13 +1020,36 @@ bool KisInputManager::handleTouchBegin(QTouchEvent *touchEvent)
+@@ -970,13 +1021,37 @@ bool KisInputManager::handleTouchBegin(QTouchEvent *touchEvent)
  
  bool KisInputManager::handleTouchUpdate(QTouchEvent *touchEvent)
  {
@@ -809,8 +810,9 @@ index 78655f9..54aa274 100644
 +    }
 +    const int pointCount = activePointCount;
 +    // If a 2nd finger lands after Finger 1 jittered into a premature touch stroke,
-+    // immediately cancel the stroke and hand off cleanly to 2-finger pinch-zoom / pan!
++    // immediately cancel the stroke + any queued compressed 1-finger move event and hand off cleanly!
 +    if (pointCount >= 2 && d->touchStrokeStarted) {
++        d->resetCompressor();
 +        d->matcher.buttonReleased(Qt::LeftButton, touchEvent);
 +        d->touchStrokeStarted = false;
 +        d->touchStrokeBlocked = true;
@@ -837,10 +839,28 @@ index 78655f9..54aa274 100644
          if (!d->touchStrokeStarted) {
              // we start it here not in TouchBegin, because Qt::TouchPointStationary doesn't work with hpdi devices.
 diff --git a/libs/ui/input/kis_shortcut_matcher.cpp b/libs/ui/input/kis_shortcut_matcher.cpp
-index 24c5590..1897564 100644
+index 24c5590..572c5bd 100644
 --- a/libs/ui/input/kis_shortcut_matcher.cpp
 +++ b/libs/ui/input/kis_shortcut_matcher.cpp
-@@ -416,29 +416,54 @@ bool KisShortcutMatcher::touchUpdateEvent(QTouchEvent *event)
+@@ -396,6 +396,17 @@ bool KisShortcutMatcher::touchBeginEvent( QTouchEvent* event )
+ 
+     Private::RecursionNotifier notifier(this);
+ 
++#ifdef Q_OS_ANDROID
++    // Ensure a missed TouchEnd or MouseButtonRelease from a previous gesture never leaves
++    // a zombie shortcut blocking the new touch gesture!
++    if (m_d->touchShortcut) {
++        tryEndTouchShortcut(event);
++    }
++    if (m_d->runningShortcut && !event->touchPoints().isEmpty()) {
++        forceEndRunningShortcut(event->touchPoints().at(0).pos());
++    }
++#endif
++
+     m_d->lastTouchPoints = event->touchPoints();
+ 
+     // reset state
+@@ -416,29 +427,54 @@ bool KisShortcutMatcher::touchUpdateEvent(QTouchEvent *event)
  {
      DEBUG_TOUCH_ACTION("entered", event)
  
@@ -877,9 +897,9 @@ index 24c5590..1897564 100644
  
 -    const int touchPointCount = event->touchPoints().size();
      // check whether the touchpoints are relatively stationary or have been moved for dragging.
-+    // For 2-finger pinch/pan, use a crisp 6px drag threshold (preserves 2-finger tap Undo while
-+    // starting pinch/pan on the very first frame fingers move).
-+    const qreal slopSq = (touchPointCount == 2) ? 36.0 : TOUCH_SLOP_SQUARED;
++    // For 2-finger pinch/pan, use a crisp 4px drag threshold so zoom/pan starts immediately
++    // while still preserving stationary 2-finger tap Undo.
++    const qreal slopSq = (touchPointCount == 2) ? 16.0 : TOUCH_SLOP_SQUARED;
      for (int i = 0; i < event->touchPoints().size() && !m_d->isTouchDragDetected; ++i) {
          const QTouchEvent::TouchPoint &touchPoint = event->touchPoints().at(i);
 +        if (touchPoint.state() == Qt::TouchPointReleased) {
@@ -902,11 +922,16 @@ index 24c5590..1897564 100644
      if (m_d->matchingIteration <= numIterations && !m_d->isTouchDragDetected) {
          m_d->matchingIteration++;
          setMaxTouchPointEvent(event);
-@@ -447,6 +472,29 @@ bool KisShortcutMatcher::touchUpdateEvent(QTouchEvent *event)
+@@ -447,6 +483,34 @@ bool KisShortcutMatcher::touchUpdateEvent(QTouchEvent *event)
      }
  
      if (m_d->isTouchDragDetected) {
 +#ifdef Q_OS_ANDROID
++        // If any stroke/mouse shortcut is somehow still running when 2 fingers are dragging,
++        // force-end it so 2-finger pinch/pan ALWAYS wins!
++        if (touchPointCount == 2 && m_d->runningShortcut && !event->touchPoints().isEmpty()) {
++            forceEndRunningShortcut(event->touchPoints().at(0).pos());
++        }
 +        // If a finger was lifted so active count dropped out of the running shortcut's range
 +        // (e.g. 2->1 during pinch), cleanly end the touch shortcut right away!
 +        if (m_d->touchShortcut && (!m_d->touchShortcut->matchDragType(event) || touchPointCount == 0
@@ -932,7 +957,7 @@ index 24c5590..1897564 100644
          if (m_d->touchShortcut && !m_d->touchShortcut->matchDragType(event)) {
              DEBUG_TOUCH_ACTION("ending", event)
              // we should end the event as an event with more touchpoints was received
-@@ -473,6 +521,7 @@ bool KisShortcutMatcher::touchUpdateEvent(QTouchEvent *event)
+@@ -473,6 +537,7 @@ bool KisShortcutMatcher::touchUpdateEvent(QTouchEvent *event)
              }
              retval = true;
          }
