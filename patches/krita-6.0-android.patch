@@ -483,31 +483,6 @@ index e1841b5..9fccc07 100644
  
  // See DonationHelper.java for notes!
  
-diff --git a/libs/ui/KisAndroidScaling.cpp b/libs/ui/KisAndroidScaling.cpp
-index b861ae7..0607ee8 100644
---- a/libs/ui/KisAndroidScaling.cpp
-+++ b/libs/ui/KisAndroidScaling.cpp
-@@ -83,7 +83,7 @@ KisAndroidScaling *KisAndroidScaling::instance()
- 
- void KisAndroidScaling::slotSplashDialogDismissed()
- {
--    maybeShowDialog(true);
-+    // Do not block initial startup with the Android UI scaling AlertDialog
- }
- 
- void KisAndroidScaling::slotJniSetPrimaryScreenScale(qreal scale)
-@@ -182,7 +182,11 @@ void KisAndroidScaling::maybeShowDialog(bool startup)
-     bool haveTargetScale = cfg.androidScalingTargetScale() >= 1.0;
-     bool askOnStartup = cfg.androidScalingAskOnStartup();
-     if (!startup || askOnStartup) {
-+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
-+        QJniObject activity = QJniObject::callStaticObjectMethod("org/qtproject/qt/android/QtNative",
-+#else
-         QJniObject activity = QJniObject::callStaticObjectMethod("org/qtproject/qt5/android/QtNative",
-+#endif
-                                                                  "activity",
-                                                                  "()Landroid/app/Activity;");
-         KisAndroidUtils::clearJniException(QStringLiteral("getting activity in KisAndroidScalingDialog"));
 diff --git a/libs/ui/KisApplication.cpp b/libs/ui/KisApplication.cpp
 index 4773f1d..6ed0723 100644
 --- a/libs/ui/KisApplication.cpp
@@ -674,204 +649,10 @@ index 7158848..d2c033a 100644
  #elif FF_API_AVIO_WRITE_NONCONST
  using WriteAvioPacketBuf = uint8_t *;
 diff --git a/libs/ui/input/kis_input_manager.cpp b/libs/ui/input/kis_input_manager.cpp
-index 78655f9..80692f8 100644
+index 78655f9..1353f59 100644
 --- a/libs/ui/input/kis_input_manager.cpp
 +++ b/libs/ui/input/kis_input_manager.cpp
-@@ -23,8 +23,13 @@
- #include <kis_config.h>
- #include <kis_config_notifier.h>
- #include <kis_canvas2.h>
-+#include <kis_canvas_controller.h>
- #include <KisViewManager.h>
-+#include <kis_action_manager.h>
-+#include <kis_action.h>
- #include <kis_image.h>
-+#include <QLineF>
-+#include <cmath>
- #include <kis_canvas_resource_provider.h>
- #include <kis_favorite_resource_manager.h>
- 
-@@ -342,6 +347,179 @@ bool KisInputManager::eventFilterImpl(QEvent * event)
-         d->accumulatedScrollDelta = {};
-     }
- 
-+#ifdef Q_OS_ANDROID
-+    if (event->type() == QEvent::TouchBegin ||
-+        event->type() == QEvent::TouchUpdate ||
-+        event->type() == QEvent::TouchEnd ||
-+        event->type() == QEvent::TouchCancel) {
-+        QTouchEvent *te = static_cast<QTouchEvent *>(event);
-+        auto &ps = d->androidPinch;
-+
-+        QVector<QEventPoint> active;
-+        active.reserve(te->points().size());
-+        for (const QEventPoint &pt : te->points()) {
-+            if (pt.state() != QEventPoint::State::Released) {
-+                active.append(pt);
-+            }
-+        }
-+        const int activeCount = active.size();
-+
-+        if (event->type() == QEvent::TouchCancel || (event->type() == QEvent::TouchEnd && activeCount == 0)) {
-+            if (ps.mode != Private::PinchIdle) {
-+                const bool wasTapUndo = (ps.mode == Private::PinchArmed
-+                                         && event->type() == QEvent::TouchEnd
-+                                         && ps.armedTimer.isValid()
-+                                         && ps.armedTimer.elapsed() < 350);
-+                ps.mode = Private::PinchIdle;
-+                ps.pointId0 = -1;
-+                ps.pointId1 = -1;
-+                d->touchStrokeBlocked = false;
-+                d->touchStrokeStarted = false;
-+                d->touchHasBlockedPressEvents = false;
-+                d->allowMouseEvents();
-+                if (wasTapUndo && d->canvas && d->canvas->viewManager() && d->canvas->viewManager()->actionManager()) {
-+                    if (KisAction *undoAct = d->canvas->viewManager()->actionManager()->actionByName(QStringLiteral("edit_undo"))) {
-+                        undoAct->trigger();
-+                    }
-+                }
-+                te->accept();
-+                return true;
-+            }
-+        } else if (activeCount == 2 && d->canvas) {
-+            const QPointF p0 = active[0].position();
-+            const QPointF p1 = active[1].position();
-+            const int id0 = active[0].id();
-+            const int id1 = active[1].id();
-+            const QPointF mid = (p0 + p1) * 0.5;
-+            const qreal dist = QLineF(p0, p1).length();
-+            const qreal angle = std::atan2(p1.y() - p0.y(), p1.x() - p0.x());
-+
-+            auto reanchor = [&]() {
-+                ps.startP0 = p0;
-+                ps.startP1 = p1;
-+                ps.lastMid = mid;
-+                ps.lastDist = dist;
-+                ps.lastAngle = angle;
-+                ps.startAngle = angle;
-+                ps.accumRotation = 0.0;
-+                ps.rotationUnlocked = false;
-+                ps.pointId0 = id0;
-+                ps.pointId1 = id1;
-+                ps.stillPoint = d->canvas->coordinatesConverter()->makeWidgetStillPoint(mid);
-+            };
-+
-+            if (ps.mode == Private::PinchIdle) {
-+                d->cancelTouchHoldTimer();
-+                d->clearBufferedTouchEvents();
-+                d->resetCompressor();
-+                if (d->touchStrokeStarted) {
-+                    d->matcher.buttonReleased(Qt::LeftButton, te);
-+                    d->touchStrokeStarted = false;
-+                }
-+                d->matcher.touchCancelEvent(te);
-+                d->touchStrokeBlocked = true;
-+                d->blockMouseEvents();
-+                ps.mode = Private::PinchArmed;
-+                ps.armedTimer.restart();
-+                reanchor();
-+                te->accept();
-+                return true;
-+            }
-+
-+            if (ps.mode == Private::PinchPaused) {
-+                ps.mode = Private::PinchActive;
-+                reanchor();
-+                te->accept();
-+                return true;
-+            }
-+
-+            if (ps.mode == Private::PinchArmed) {
-+                if (id0 != ps.pointId0 || id1 != ps.pointId1) {
-+                    reanchor();
-+                    te->accept();
-+                    return true;
-+                }
-+                const qreal moved0 = QLineF(p0, ps.startP0).length();
-+                const qreal moved1 = QLineF(p1, ps.startP1).length();
-+                if (moved0 <= 5.0 && moved1 <= 5.0) {
-+                    te->accept();
-+                    return true;
-+                }
-+                ps.mode = Private::PinchActive;
-+            }
-+
-+            // PinchActive: drive canvas zoom, pan, and rotation directly with zero intermediate state machine!
-+            if (dist >= 10.0) {
-+                if (id0 != ps.pointId0 || id1 != ps.pointId1 || ps.lastDist < 10.0) {
-+                    reanchor();
-+                } else {
-+                    const qreal rawScale = dist / ps.lastDist;
-+                    const qreal scaleDelta = qBound(0.5, rawScale, 2.0);
-+                    KisCanvasController *controller = static_cast<KisCanvasController *>(d->canvas->canvasController());
-+                    if (controller) {
-+                        const qreal newZoom = d->canvas->viewConverter()->zoom() * scaleDelta;
-+                        KoViewTransformStillPoint adjusted = ps.stillPoint;
-+                        adjusted.second = mid;
-+                        controller->setZoom(KoZoomMode::ZOOM_CONSTANT, newZoom, adjusted);
-+
-+                        qreal rotDeg = 0.0;
-+                        if (!ps.rotationUnlocked) {
-+                            qreal totalDeg = (180.0 / M_PI) * (angle - ps.startAngle);
-+                            if (totalDeg > 180.0) totalDeg -= 360.0;
-+                            if (totalDeg < -180.0) totalDeg += 360.0;
-+                            if (std::abs(totalDeg) >= 5.0) {
-+                                ps.rotationUnlocked = true;
-+                                ps.lastAngle = angle;
-+                            }
-+                        } else {
-+                            qreal deltaDeg = (180.0 / M_PI) * (angle - ps.lastAngle);
-+                            if (deltaDeg > 180.0) deltaDeg -= 360.0;
-+                            if (deltaDeg < -180.0) deltaDeg += 360.0;
-+                            ps.lastAngle = angle;
-+                            const qreal postAngle = controller->rotation() + deltaDeg;
-+                            const qreal snapDelta = (postAngle < 0)
-+                                ? (std::fmod(postAngle - 2.0, 45.0) + 2.0)
-+                                : (std::fmod(postAngle + 2.0, 45.0) - 2.0);
-+                            if (std::abs(snapDelta) <= 2.0 && std::abs(ps.accumRotation) <= 2.0) {
-+                                ps.accumRotation += deltaDeg;
-+                                rotDeg = deltaDeg - snapDelta;
-+                            } else {
-+                                rotDeg = deltaDeg + ps.accumRotation;
-+                                ps.accumRotation = 0.0;
-+                            }
-+                        }
-+                        if (!qFuzzyIsNull(rotDeg)) {
-+                            controller->rotateCanvas(rotDeg, adjusted);
-+                        }
-+                    }
-+                    ps.lastMid = mid;
-+                    ps.lastDist = dist;
-+                }
-+            }
-+            te->accept();
-+            return true;
-+        } else if (activeCount == 1 && ps.mode != Private::PinchIdle) {
-+            if (ps.mode == Private::PinchActive) {
-+                ps.mode = Private::PinchPaused;
-+            }
-+            d->touchStrokeBlocked = true;
-+            te->accept();
-+            return true;
-+        } else if (activeCount >= 3 && ps.mode != Private::PinchIdle) {
-+            if (ps.mode == Private::PinchArmed) {
-+                // 3rd/4th finger landed quickly (e.g. 3-finger Redo / 4-finger HUD) -> hand back to Krita matcher!
-+                ps.mode = Private::PinchIdle;
-+                d->matcher.touchBeginEvent(te);
-+            } else {
-+                // Palm/3rd finger grazed during active pinch -> pause cleanly until back to 2 fingers
-+                ps.mode = Private::PinchPaused;
-+                te->accept();
-+                return true;
-+            }
-+        }
-+    }
-+#endif
-+
-     if (event->type() == QEvent::MouseMove ||
-         event->type() == QEvent::MouseButtonPress ||
-         event->type() == QEvent::MouseButtonRelease ||
-@@ -639,11 +817,18 @@ bool KisInputManager::eventFilterImpl(QEvent * event)
+@@ -639,11 +639,18 @@ bool KisInputManager::eventFilterImpl(QEvent * event)
      case QEvent::TabletPress: {
          d->debugEvent<QTabletEvent, false>(event);
          QTabletEvent *tabletEvent = static_cast<QTabletEvent*>(event);
@@ -891,7 +672,7 @@ index 78655f9..80692f8 100644
              if (!d->containsPointer) {
                  d->containsPointer = true;
                  d->touchHasBlockedPressEvents = false;
-@@ -708,7 +893,14 @@ bool KisInputManager::eventFilterImpl(QEvent * event)
+@@ -708,7 +715,14 @@ bool KisInputManager::eventFilterImpl(QEvent * event)
          d->debugEvent<QTabletEvent, false>(event);
  
          QTabletEvent *tabletEvent = static_cast<QTabletEvent*>(event);
@@ -907,65 +688,7 @@ index 78655f9..80692f8 100644
          retval = true;
          event->setAccepted(true);
  
-@@ -728,6 +920,10 @@ bool KisInputManager::eventFilterImpl(QEvent * event)
-         d->popupWasActive = false;
-         if (startTouch(retval)) {
-             QTouchEvent *touchEvent = static_cast<QTouchEvent *>(event);
-+#ifdef Q_OS_ANDROID
-+            // Block Qt 6 Android from synthesizing conflicting mouse events for the entire touch sequence.
-+            d->blockMouseEvents();
-+#endif
-             KisAbstractInputAction::setInputManager(this);
-             d->lastPointCount = touchEvent->touchPoints().size();
-             d->startingPos = touchEvent->touchPoints().at(0).pos();
-@@ -758,6 +954,9 @@ bool KisInputManager::eventFilterImpl(QEvent * event)
-                 d->touchStrokeStarted = false;
-             }
-             d->resetCompressor();
-+#ifdef Q_OS_ANDROID
-+            retval = true;
-+#endif
-             event->accept();
-         }
-         break;
-@@ -773,7 +972,17 @@ bool KisInputManager::eventFilterImpl(QEvent * event)
-         d->debugEvent<QTouchEvent, false>(event);
- 
-         int eventPointCount = touchEvent->touchPoints().size();
-+#ifdef Q_OS_ANDROID
-+        int activePointCount = 0;
-+        for (const auto &pt : touchEvent->touchPoints()) {
-+            if (pt.state() != Qt::TouchPointReleased) {
-+                ++activePointCount;
-+            }
-+        }
-+        d->lastPointCount = activePointCount > 0 ? activePointCount : eventPointCount;
-+#else
-         d->lastPointCount = eventPointCount;
-+#endif
-         if (!d->touchStrokeStarted && !d->touchStrokeBlocked) {
-             d->touchStrokeBlocked = d->lastPointCount > 1;
-         }
-@@ -791,6 +1000,18 @@ bool KisInputManager::eventFilterImpl(QEvent * event)
-             d->cancelTouchHoldTimer();
-             retval = d->matcher.touchEndEvent(touchEvent);
-         } else {
-+#endif
-+#ifdef Q_OS_ANDROID
-+            // If a 2nd finger lands while 1-finger touch-hold is still buffering,
-+            // discard stale 1-finger buffered events and start the multi-touch gesture cleanly!
-+            if (activePointCount >= 2 && d->isPendingTouchHold()) {
-+                d->cancelTouchHoldTimer();
-+                d->clearBufferedTouchEvents();
-+                d->resetCompressor();
-+                d->touchStrokeBlocked = true;
-+                handleTouchBegin(touchEvent);
-+                retval = handleTouchUpdate(touchEvent);
-+            } else
- #endif
-             // Touch hold shortcuts need to buffer events, see TouchBegin.
-             if (touchHoldBufferUpdate(touchEvent)) {
-@@ -802,8 +1023,12 @@ bool KisInputManager::eventFilterImpl(QEvent * event)
+@@ -802,8 +816,12 @@ bool KisInputManager::eventFilterImpl(QEvent * event)
          }
  #endif
          // if the event isn't handled, Qt starts to send MouseEvents
@@ -978,7 +701,45 @@ index 78655f9..80692f8 100644
  
          event->accept();
          break;
-@@ -843,8 +1068,12 @@ bool KisInputManager::eventFilterImpl(QEvent * event)
+@@ -811,6 +829,29 @@ bool KisInputManager::eventFilterImpl(QEvent * event)
+ 
+     case QEvent::TouchEnd:
+     {
++        QTouchEvent *touchEvent = static_cast<QTouchEvent*>(event);
++#ifdef Q_OS_ANDROID
++        // Off-screen synthetic release sent by MainActivity when taking over for native 2-finger pinch
++        // or when Android cancels touch on app-switch: cleanly abort without drawing a 1-finger tap dot!
++        if (!touchEvent->points().isEmpty() && touchEvent->points().at(0).position().x() < -5000.0) {
++            d->cancelTouchHoldTimer();
++            d->clearBufferedTouchEvents();
++            d->resetCompressor();
++            if (d->touchStrokeStarted) {
++                d->matcher.buttonReleased(Qt::LeftButton, touchEvent);
++                d->touchStrokeStarted = false;
++            }
++            d->matcher.touchCancelEvent(touchEvent);
++            endTouch();
++            d->allowMouseEvents();
++            d->touchStrokeBlocked = false;
++            d->startingPos = {0, 0};
++            d->previousPos = {0, 0};
++            retval = true;
++            event->accept();
++            break;
++        }
++#endif
+         d->cancelTouchHoldTimer();
+         d->flushBufferedTouchEvents();
+ 
+@@ -819,7 +860,6 @@ bool KisInputManager::eventFilterImpl(QEvent * event)
+             return true;
+         }
+         d->debugEvent<QTouchEvent, false>(event);
+-        QTouchEvent *touchEvent = static_cast<QTouchEvent*>(event);
+ 
+         retval = d->matcher.touchEndEvent(touchEvent);
+         if (d->touchStrokeStarted) {
+@@ -843,8 +883,12 @@ bool KisInputManager::eventFilterImpl(QEvent * event)
          d->touchStrokeBlocked = false;
  
          // if the event isn't handled, Qt starts to send MouseEvents
@@ -991,86 +752,19 @@ index 78655f9..80692f8 100644
  
          event->accept();
          break;
-@@ -970,13 +1199,37 @@ bool KisInputManager::handleTouchBegin(QTouchEvent *touchEvent)
- 
- bool KisInputManager::handleTouchUpdate(QTouchEvent *touchEvent)
- {
+@@ -878,6 +922,12 @@ bool KisInputManager::eventFilterImpl(QEvent * event)
+         endTouch();
+         d->allowMouseEvents();
+         QTouchEvent *touchEvent = static_cast<QTouchEvent*>(event);
 +#ifdef Q_OS_ANDROID
-+    int activePointCount = 0;
-+    for (const auto &pt : touchEvent->touchPoints()) {
-+        if (pt.state() != Qt::TouchPointReleased) {
-+            ++activePointCount;
++        if (d->touchStrokeStarted) {
++            d->resetCompressor();
++            d->matcher.buttonReleased(Qt::LeftButton, touchEvent);
 +        }
-+    }
-+    const int pointCount = activePointCount;
-+    // If a 2nd finger lands after Finger 1 jittered into a premature touch stroke,
-+    // immediately cancel the stroke + any queued compressed 1-finger move event and hand off cleanly!
-+    if (pointCount >= 2 && d->touchStrokeStarted) {
-+        d->resetCompressor();
-+        d->matcher.buttonReleased(Qt::LeftButton, touchEvent);
-+        d->touchStrokeStarted = false;
-+        d->touchStrokeBlocked = true;
-+        d->startingPos = {0, 0};
-+        d->previousPos = {0, 0};
-+        d->matcher.touchBeginEvent(touchEvent);
-+    }
-+    const qreal touchStrokeSlop = 6.0;
-+#else
-+    const int pointCount = touchEvent->touchPoints().count();
-+    const qreal touchStrokeSlop = 1.0;
 +#endif
-     QPointF currentPos = touchEvent->touchPoints().at(0).pos();
-     if (d->touchStrokeStarted
-         || (!d->touchStrokeBlocked
-             && !KisConfig(true).disableTouchOnCanvas() && !d->touchHasBlockedPressEvents
--            && touchEvent->touchPoints().count() == 1 && touchEvent->touchPointStates() != Qt::TouchPointStationary
--            && (qAbs(currentPos.x() - d->previousPos.x()) > 1 // stop wobbliness which Qt sends us
--                || qAbs(currentPos.y() - d->previousPos.y()) > 1))) {
-+            && pointCount == 1 && touchEvent->touchPointStates() != Qt::TouchPointStationary
-+            && (qAbs(currentPos.x() - d->previousPos.x()) > touchStrokeSlop // stop wobbliness which Qt sends us
-+                || qAbs(currentPos.y() - d->previousPos.y()) > touchStrokeSlop))) {
-         d->previousPos = currentPos;
-         if (!d->touchStrokeStarted) {
-             // we start it here not in TouchBegin, because Qt::TouchPointStationary doesn't work with hpdi devices.
-diff --git a/libs/ui/input/kis_input_manager_p.h b/libs/ui/input/kis_input_manager_p.h
-index 5f264ff..5db6c52 100644
---- a/libs/ui/input/kis_input_manager_p.h
-+++ b/libs/ui/input/kis_input_manager_p.h
-@@ -11,6 +11,8 @@
- #include <QTouchEvent>
- #include <QScopedPointer>
- #include <QQueue>
-+#include <QElapsedTimer>
-+#include <KoViewTransformStillPoint.h>
- 
- #include "kis_input_manager.h"
- #include "kis_shortcut_matcher.h"
-@@ -73,6 +75,25 @@ public:
-     bool popupWasActive = false;
-     int lastPointCount = 0;
- 
-+#ifdef Q_OS_ANDROID
-+    enum AndroidPinchMode { PinchIdle, PinchArmed, PinchActive, PinchPaused };
-+    struct AndroidPinchState {
-+        AndroidPinchMode mode {PinchIdle};
-+        QPointF startP0;
-+        QPointF startP1;
-+        QPointF lastMid;
-+        qreal lastDist {0.0};
-+        qreal lastAngle {0.0};
-+        qreal startAngle {0.0};
-+        qreal accumRotation {0.0};
-+        int pointId0 {-1};
-+        int pointId1 {-1};
-+        bool rotationUnlocked {false};
-+        QElapsedTimer armedTimer;
-+        KoViewTransformStillPoint stillPoint;
-+    } androidPinch;
-+#endif
-+
-     QPointF startingPos;
-     QPointF previousPos;
-     QScopedPointer<QEvent> originatingTouchBeginEvent;
+         if (ignoreCancel) {
+             d->matcher.touchEndEvent(touchEvent);
+         } else {
 diff --git a/libs/ui/opengl/kis_opengl.h b/libs/ui/opengl/kis_opengl.h
 index e0616db..fb221c7 100644
 --- a/libs/ui/opengl/kis_opengl.h
@@ -1468,11 +1162,22 @@ index dea6ae7..5d245bd 100644
          } else {
              return List.of();
          }
+diff --git a/packaging/android/apk/src/org/krita/android/JNIWrappers.java b/packaging/android/apk/src/org/krita/android/JNIWrappers.java
+index 2c41c47..d6cc73a 100644
+--- a/packaging/android/apk/src/org/krita/android/JNIWrappers.java
++++ b/packaging/android/apk/src/org/krita/android/JNIWrappers.java
+@@ -18,5 +18,6 @@ class JNIWrappers {
+     public static native void onSplashDialogDismissed();
+     public static native void onScalingDialogShown();
+     public static native void onScalingDialogDismissed();
++    public static native void onNativePinch(int phase, double midX, double midY, double scaleDelta, double rotDeg);
+ }
+ 
 diff --git a/packaging/android/apk/src/org/krita/android/MainActivity.java b/packaging/android/apk/src/org/krita/android/MainActivity.java
-index 1675ac9..684e32b 100644
+index 1675ac9..01ab287 100644
 --- a/packaging/android/apk/src/org/krita/android/MainActivity.java
 +++ b/packaging/android/apk/src/org/krita/android/MainActivity.java
-@@ -17,26 +17,33 @@ import android.app.ServiceStartNotAllowedException;
+@@ -17,26 +17,35 @@ import android.app.ServiceStartNotAllowedException;
  import android.content.Intent;
  import android.graphics.Bitmap;
  import android.graphics.BitmapFactory;
@@ -1480,6 +1185,7 @@ index 1675ac9..684e32b 100644
  import android.net.Uri;
  import android.os.Build;
  import android.os.Bundle;
++import android.os.SystemClock;
  import android.util.Log;
 +import android.view.DisplayCutout;
  import android.view.InputDevice;
@@ -1487,6 +1193,7 @@ index 1675ac9..684e32b 100644
  import android.view.MotionEvent;
 +import android.view.View;
  import android.view.ViewConfiguration;
++import android.view.ViewGroup;
 +import android.view.WindowManager;
  import android.widget.Toast;
  
@@ -1508,7 +1215,7 @@ index 1675ac9..684e32b 100644
  
  import java.util.function.BiConsumer;
  import java.util.function.Consumer;
-@@ -44,17 +51,31 @@ import java.util.function.Consumer;
+@@ -44,17 +53,63 @@ import java.util.function.Consumer;
  public class MainActivity extends QtActivity {
  
      private static final String TAG = "krita.MainActivity";
@@ -1523,6 +1230,38 @@ index 1675ac9..684e32b 100644
 +    private static volatile int sSafeInsetBottom = 0;
 +    private static volatile int sSafeInsetLeft = 0;
 +    private static volatile int sSafeInsetRight = 0;
++    private static volatile boolean sNativePinchEnabled = false;
++
++    // Native Android MotionEvent 2-finger pinch/pan/rotate state machine
++    // Completely bypasses Qt 6's broken Android QTouchEvent translation for instant Procreate-grade gestures!
++    private static final int PINCH_IDLE = 0;
++    private static final int PINCH_ARMED = 1;
++    private static final int PINCH_ACTIVE = 2;
++    private static final int PINCH_PAUSED = 3;
++
++    private static final int JNI_PINCH_BEGIN = 0;
++    private static final int JNI_PINCH_UPDATE = 1;
++    private static final int JNI_PINCH_REANCHOR = 2;
++    private static final int JNI_PINCH_END = 3;
++    private static final int JNI_PINCH_TAP_UNDO = 4;
++    private static final int JNI_PINCH_TAP_REDO = 5;
++
++    private int mPinchState = PINCH_IDLE;
++    private int mPinchId0 = -1;
++    private int mPinchId1 = -1;
++    private float mStartX0 = 0f, mStartY0 = 0f, mStartX1 = 0f, mStartY1 = 0f;
++    private double mLastDist = 0.0;
++    private double mStartAngle = 0.0;
++    private double mLastAngle = 0.0;
++    private boolean mRotationUnlocked = false;
++    private boolean mHadThreeFingers = false;
++    private long mArmedTimeMs = 0L;
++    private float mPinchSlopPx = 12f;
++    private final int[] mQtRootLoc = new int[2];
++
++    public static void setNativePinchEnabled(boolean enabled) {
++        sNativePinchEnabled = enabled;
++    }
 +
 +    public static int getSafeInsetTopPx() { return sSafeInsetTop; }
 +    public static int getSafeInsetBottomPx() { return sSafeInsetBottom; }
@@ -1541,7 +1280,7 @@ index 1675ac9..684e32b 100644
  
          // we have to do this before loading main()
          Intent i = getIntent();
-@@ -62,6 +83,7 @@ public class MainActivity extends QtActivity {
+@@ -62,6 +117,7 @@ public class MainActivity extends QtActivity {
          if (uri != null) {
              // this will be passed as a command line argument to main()
              i.putExtra("applicationArguments", uri);
@@ -1549,15 +1288,19 @@ index 1675ac9..684e32b 100644
          }
  
          SDLAudioManager.initialize();
-@@ -69,6 +91,7 @@ public class MainActivity extends QtActivity {
+@@ -69,7 +125,10 @@ public class MainActivity extends QtActivity {
          SDLAudioManager.nativeSetupJNI();
  
          super.onCreate(savedInstanceState);
+-        Log.i(TAG, "TouchSlop: " + ViewConfiguration.get(this).getScaledTouchSlop());
 +        installCutoutInsetsListener();
-         Log.i(TAG, "TouchSlop: " + ViewConfiguration.get(this).getScaledTouchSlop());
++        int slop = ViewConfiguration.get(this).getScaledTouchSlop();
++        mPinchSlopPx = Math.max(8f, slop * 0.45f);
++        Log.i(TAG, "TouchSlop: " + slop + " pinchSlop: " + mPinchSlopPx);
          Log.i(TAG, "LibsLoaded");
          haveLibsLoaded = true;
-@@ -166,6 +189,9 @@ public class MainActivity extends QtActivity {
+ 
+@@ -166,6 +225,9 @@ public class MainActivity extends QtActivity {
  
          Log.i(TAG, "[onDestroy]");
          startServiceGeneric(DocumentSaverService.KILL_PROCESS);
@@ -1567,7 +1310,7 @@ index 1675ac9..684e32b 100644
  
          super.onDestroy();
      }
-@@ -186,13 +212,6 @@ public class MainActivity extends QtActivity {
+@@ -186,16 +248,221 @@ public class MainActivity extends QtActivity {
  
      @Override
      public boolean onGenericMotionEvent(MotionEvent event) {
@@ -1581,7 +1324,222 @@ index 1675ac9..684e32b 100644
          return super.onGenericMotionEvent(event);
      }
  
-@@ -213,9 +232,129 @@ public class MainActivity extends QtActivity {
++    private void getQtRootOrigin(int[] outLoc) {
++        outLoc[0] = sSafeInsetLeft;
++        outLoc[1] = sSafeInsetTop;
++        View content = findViewById(android.R.id.content);
++        if (content instanceof ViewGroup && ((ViewGroup) content).getChildCount() > 0) {
++            View qtRoot = ((ViewGroup) content).getChildAt(0);
++            if (qtRoot != null) {
++                qtRoot.getLocationInWindow(outLoc);
++            }
++        }
++    }
++
++    private boolean isFingerPointer(MotionEvent ev, int index) {
++        int tool = ev.getToolType(index);
++        return tool == MotionEvent.TOOL_TYPE_FINGER || tool == MotionEvent.TOOL_TYPE_UNKNOWN;
++    }
++
++    private void sendCleanQtRelease(MotionEvent ev) {
++        // Qt 6.8.0 Android's QtInputDelegate leaves internal mouse/touch button state stuck
++        // on ACTION_CANCEL, freezing QQuickWidget MouseArea buttons on the next tap!
++        // Sending a real SOURCE_TOUCHSCREEN ACTION_UP at (-10000, -10000) cleanly releases
++        // Qt's pointer & mouse button state without triggering any button click or canvas dot.
++        MotionEvent.PointerProperties[] props = new MotionEvent.PointerProperties[] { new MotionEvent.PointerProperties() };
++        MotionEvent.PointerCoords[] coords = new MotionEvent.PointerCoords[] { new MotionEvent.PointerCoords() };
++        ev.getPointerProperties(0, props[0]);
++        ev.getPointerCoords(0, coords[0]);
++        coords[0].x = -10000f;
++        coords[0].y = -10000f;
++        MotionEvent up = MotionEvent.obtain(
++            ev.getDownTime(), ev.getEventTime(),
++            MotionEvent.ACTION_UP,
++            1, props, coords,
++            ev.getMetaState(), 0,
++            ev.getXPrecision(), ev.getYPrecision(),
++            ev.getDeviceId(), 0,
++            ev.getSource(), 0);
++        super.dispatchTouchEvent(up);
++        up.recycle();
++    }
++
++    @Override
++    public boolean dispatchTouchEvent(MotionEvent ev) {
++        if (!haveLibsLoaded || ev == null) {
++            return super.dispatchTouchEvent(ev);
++        }
++
++        final int action = ev.getActionMasked();
++        final int pointerCount = ev.getPointerCount();
++
++        // When Android itself cancels an active touch (e.g., swipe-up app switcher gesture),
++        // convert ACTION_CANCEL into a clean off-screen ACTION_UP so Qt 6 QQuickWidgets never
++        // get stuck in a frozen pressed state when returning to the app!
++        if (mPinchState == PINCH_IDLE && action == MotionEvent.ACTION_CANCEL && pointerCount > 0) {
++            sendCleanQtRelease(ev);
++            return true;
++        }
++
++        if (!sNativePinchEnabled) {
++            if (mPinchState != PINCH_IDLE) {
++                mPinchState = PINCH_IDLE;
++                mPinchId0 = -1;
++                mPinchId1 = -1;
++            }
++            return super.dispatchTouchEvent(ev);
++        }
++
++        // Fast path: single-finger or stylus events pass untouched to Qt when idle
++        if (mPinchState == PINCH_IDLE) {
++            if (pointerCount < 2) {
++                return super.dispatchTouchEvent(ev);
++            }
++            // Only intercept when first two active pointers are fingers (never interfere with stylus/S Pen)
++            if (!isFingerPointer(ev, 0) || !isFingerPointer(ev, 1)) {
++                return super.dispatchTouchEvent(ev);
++            }
++            // Cleanly release any in-progress 1-finger touch/stroke in Qt before taking over
++            sendCleanQtRelease(ev);
++
++            getQtRootOrigin(mQtRootLoc);
++            final float x0 = ev.getX(0) - mQtRootLoc[0];
++            final float y0 = ev.getY(0) - mQtRootLoc[1];
++            final float x1 = ev.getX(1) - mQtRootLoc[0];
++            final float y1 = ev.getY(1) - mQtRootLoc[1];
++            final double midX = (x0 + x1) * 0.5;
++            final double midY = (y0 + y1) * 0.5;
++            final double dist = Math.hypot(x1 - x0, y1 - y0);
++            final double angle = Math.atan2(y1 - y0, x1 - x0);
++
++            mPinchId0 = ev.getPointerId(0);
++            mPinchId1 = ev.getPointerId(1);
++            mStartX0 = x0; mStartY0 = y0;
++            mStartX1 = x1; mStartY1 = y1;
++            mLastDist = dist;
++            mStartAngle = angle;
++            mLastAngle = angle;
++            mRotationUnlocked = false;
++            mHadThreeFingers = (pointerCount >= 3);
++            mArmedTimeMs = SystemClock.uptimeMillis();
++            mPinchState = PINCH_ARMED;
++
++            JNIWrappers.onNativePinch(JNI_PINCH_BEGIN, midX, midY, 1.0, 0.0);
++            return true;
++        }
++
++        // Handle gesture end / cancel
++        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
++            final int prevState = mPinchState;
++            final boolean wasThree = mHadThreeFingers;
++            final long elapsed = SystemClock.uptimeMillis() - mArmedTimeMs;
++            mPinchState = PINCH_IDLE;
++            mPinchId0 = -1;
++            mPinchId1 = -1;
++            mHadThreeFingers = false;
++
++            if (action == MotionEvent.ACTION_UP && prevState == PINCH_ARMED && elapsed < 350L) {
++                JNIWrappers.onNativePinch(wasThree ? JNI_PINCH_TAP_REDO : JNI_PINCH_TAP_UNDO, 0.0, 0.0, 1.0, 0.0);
++            } else {
++                JNIWrappers.onNativePinch(JNI_PINCH_END, 0.0, 0.0, 1.0, 0.0);
++            }
++            return true;
++        }
++
++        // Count remaining active pointers (excluding the pointer going up on ACTION_POINTER_UP)
++        final int upIndex = (action == MotionEvent.ACTION_POINTER_UP) ? ev.getActionIndex() : -1;
++        int idx0 = -1, idx1 = -1, activeCount = 0;
++        for (int i = 0; i < pointerCount; ++i) {
++            if (i == upIndex) continue;
++            if (activeCount == 0) idx0 = i;
++            else if (activeCount == 1) idx1 = i;
++            activeCount++;
++        }
++
++        if (activeCount >= 3) {
++            if (mPinchState == PINCH_ARMED) {
++                mHadThreeFingers = true;
++            } else {
++                mPinchState = PINCH_PAUSED;
++            }
++            return true;
++        }
++
++        if (activeCount < 2) {
++            if (mPinchState == PINCH_ACTIVE) {
++                mPinchState = PINCH_PAUSED;
++            }
++            return true;
++        }
++
++        // Exactly 2 active fingers!
++        getQtRootOrigin(mQtRootLoc);
++        final int id0 = ev.getPointerId(idx0);
++        final int id1 = ev.getPointerId(idx1);
++        final float x0 = ev.getX(idx0) - mQtRootLoc[0];
++        final float y0 = ev.getY(idx0) - mQtRootLoc[1];
++        final float x1 = ev.getX(idx1) - mQtRootLoc[0];
++        final float y1 = ev.getY(idx1) - mQtRootLoc[1];
++        final double midX = (x0 + x1) * 0.5;
++        final double midY = (y0 + y1) * 0.5;
++        final double dist = Math.hypot(x1 - x0, y1 - y0);
++        final double angle = Math.atan2(y1 - y0, x1 - x0);
++
++        if (mPinchState == PINCH_PAUSED || id0 != mPinchId0 || id1 != mPinchId1 || mLastDist < 20.0) {
++            mPinchId0 = id0;
++            mPinchId1 = id1;
++            mStartX0 = x0; mStartY0 = y0;
++            mStartX1 = x1; mStartY1 = y1;
++            mLastDist = dist;
++            mStartAngle = angle;
++            mLastAngle = angle;
++            mRotationUnlocked = false;
++            if (mPinchState == PINCH_PAUSED) {
++                mPinchState = PINCH_ACTIVE;
++            }
++            JNIWrappers.onNativePinch(JNI_PINCH_REANCHOR, midX, midY, 1.0, 0.0);
++            return true;
++        }
++
++        if (mPinchState == PINCH_ARMED) {
++            final double moved0 = Math.hypot(x0 - mStartX0, y0 - mStartY0);
++            final double moved1 = Math.hypot(x1 - mStartX1, y1 - mStartY1);
++            if (moved0 < mPinchSlopPx && moved1 < mPinchSlopPx) {
++                return true;
++            }
++            mPinchState = PINCH_ACTIVE;
++        }
++
++        // PINCH_ACTIVE: compute smooth incremental scale, pan midpoint, and deadzoned rotation
++        if (dist >= 20.0) {
++            final double rawScale = dist / mLastDist;
++            final double scaleDelta = Math.max(0.5, Math.min(2.0, rawScale));
++            double rotDeg = 0.0;
++            if (!mRotationUnlocked) {
++                double totalDeg = Math.toDegrees(angle - mStartAngle);
++                if (totalDeg > 180.0) totalDeg -= 360.0;
++                if (totalDeg < -180.0) totalDeg += 360.0;
++                if (Math.abs(totalDeg) >= 6.0) {
++                    mRotationUnlocked = true;
++                    mLastAngle = angle;
++                }
++            } else {
++                double deltaDeg = Math.toDegrees(angle - mLastAngle);
++                if (deltaDeg > 180.0) deltaDeg -= 360.0;
++                if (deltaDeg < -180.0) deltaDeg += 360.0;
++                mLastAngle = angle;
++                rotDeg = deltaDeg;
++            }
++            mLastDist = dist;
++            JNIWrappers.onNativePinch(JNI_PINCH_UPDATE, midX, midY, scaleDelta, rotDeg);
++        }
++        return true;
++    }
++
+     public void onUserInteraction() {
+     }
+ 
+@@ -213,9 +480,129 @@ public class MainActivity extends QtActivity {
          }
      }
  
@@ -1712,7 +1670,7 @@ index 1675ac9..684e32b 100644
              inFullScreen = fullScreen;
          } catch (Exception | UnsatisfiedLinkError e) {
              Log.e(TAG, "Failed to set fullscreen " + fullScreen, e);
-@@ -224,7 +363,11 @@ public class MainActivity extends QtActivity {
+@@ -224,7 +611,11 @@ public class MainActivity extends QtActivity {
  
      public static int getLongPressTimeout() {
          try {
@@ -1725,7 +1683,7 @@ index 1675ac9..684e32b 100644
          } catch (Exception|UnsatisfiedLinkError e) {
              Log.e(TAG, "Exception getting long press timeout", e);
              return 500;
-@@ -249,7 +392,7 @@ public class MainActivity extends QtActivity {
+@@ -249,7 +640,7 @@ public class MainActivity extends QtActivity {
  
      public static boolean canHideTouchAndStylusCursors() {
          try {
@@ -1734,7 +1692,7 @@ index 1675ac9..684e32b 100644
              Method method = clazz.getDeclaredMethod("setHideTouchAndStylusCursors", boolean.class);
              return Modifier.isStatic(method.getModifiers());
          } catch (Exception e) {
-@@ -260,7 +403,7 @@ public class MainActivity extends QtActivity {
+@@ -260,7 +651,7 @@ public class MainActivity extends QtActivity {
  
      public static void setHideTouchAndStylusCursors(boolean hide) {
          try {
@@ -1743,7 +1701,7 @@ index 1675ac9..684e32b 100644
              Method method = clazz.getDeclaredMethod("setHideTouchAndStylusCursors", boolean.class);
              method.invoke(null, hide);
          } catch (Exception e) {
-@@ -313,7 +456,7 @@ public class MainActivity extends QtActivity {
+@@ -313,7 +704,7 @@ public class MainActivity extends QtActivity {
                      activity.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(uri)));
                  } catch (Exception e) {
                      Log.e(TAG, "Failed to open subscription management", e);
@@ -1752,7 +1710,7 @@ index 1675ac9..684e32b 100644
                  }
              });
          });
-@@ -323,11 +466,11 @@ public class MainActivity extends QtActivity {
+@@ -323,11 +714,11 @@ public class MainActivity extends QtActivity {
      public static void showDonationDialog(boolean splash, byte[] splashBytes, String splashArtist, String splashVersion) {
          Log.d(TAG, "showDonationDialog");
          try {
@@ -1768,7 +1726,7 @@ index 1675ac9..684e32b 100644
              }
          } catch (Exception e) {
              Log.e(TAG, "Exception dispatching donation dialog", e);
-@@ -335,7 +478,7 @@ public class MainActivity extends QtActivity {
+@@ -335,7 +726,7 @@ public class MainActivity extends QtActivity {
      }
  
      private void showDonationDialogInternal(boolean splash, byte[] splashBytes, String splashArtist, String splashVersion) {
@@ -1777,7 +1735,7 @@ index 1675ac9..684e32b 100644
              if (mDonationDialog == null) {
                  try {
                      mDonationDialog = new DonationDialog(MainActivity.this, splash);
-@@ -466,7 +609,7 @@ public class MainActivity extends QtActivity {
+@@ -466,7 +857,7 @@ public class MainActivity extends QtActivity {
          if (mDonationDialog == null) {
              Log.d(TAG, "Donation dialog not set, not updating it");
          } else {
@@ -1786,7 +1744,7 @@ index 1675ac9..684e32b 100644
                  if (mDonationDialog == null) {
                      Log.d(TAG, "Donation dialog not set on UI thread, not updating it");
                  } else {
-@@ -478,11 +621,11 @@ public class MainActivity extends QtActivity {
+@@ -478,11 +869,11 @@ public class MainActivity extends QtActivity {
  
      public static void doWithMainActivity(Consumer<MainActivity> consumer) {
          try {
@@ -1802,7 +1760,7 @@ index 1675ac9..684e32b 100644
              }
          } catch (Exception e) {
              Log.e(TAG, "Exception in doWithMainActivity", e);
-@@ -501,9 +644,42 @@ public class MainActivity extends QtActivity {
+@@ -501,9 +892,42 @@ public class MainActivity extends QtActivity {
      }
  
      public void showScalingDialog(double currentScale, double defaultScale, boolean showOnStartup, boolean canShowOnStartup) {

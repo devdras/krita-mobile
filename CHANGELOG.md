@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.15.0 — 2026-12-23
+- **Native Android `MotionEvent` Pinch-to-Zoom, Pan & Rotate:**
+  - Completely bypassed Qt 6.8.0 Android's `QTouchEvent` layer by intercepting raw 2-finger hardware `MotionEvent`s directly in `MainActivity.dispatchTouchEvent` and feeding mutex-coalesced 120Hz → 60fps zoom, midpoint pan, 6°-deadzone rotation (with 45° snap), 2-finger tap Undo, and 3-finger tap Redo straight to `KisCanvasController` via JNI. Works identically in both Tablet Mode and Desktop Mode while passing 1-finger and stylus/S Pen straight through to Qt.
+- **Fixed Frozen Panel Buttons After App Switching / Pinch:**
+  - Worked around Qt 6.8.0 Android's `ACTION_CANCEL` bug (which left internal mouse/touch state stuck pressed after Android's app-switcher swipe gesture) by converting `ACTION_CANCEL` into a clean off-screen `SOURCE_TOUCHSCREEN` `ACTION_UP` (aborting cleanly in `KisInputManager` with zero stray dots) and releasing any stuck `QQuickWindow` mouse grabber on `ApplicationActive`.
+- **Fixed Desktop Mode Restore:**
+  - Fixed `TouchStudioOverlay` capturing `isVisible()` before window show, removed out-of-sync `view_show_canvas_only` toggling, self-healed persisted `CanvasOnlyActive`/`MenuBar=Disabled`/`StatusBar=Disabled` in `kritarc`, and hid/restored canvas scrollbars cleanly so switching to **Desktop UI** restores the full Krita menu bar, toolbars, dockers, and status bar.
+
 ## 0.14.0 — 2026-12-23
 - **Direct Android 2-Finger Pinch-to-Zoom, Pan & Rotate Engine:**
   - Replaced Krita's multi-variable `KisShortcutMatcher` pinch routing on Android with a clean, zero-dependency 3-state handler (`Idle → Armed → Active/Paused`) directly in `KisInputManager` using Qt 6 native `touchEvent->points()`.

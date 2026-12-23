@@ -19,10 +19,16 @@
 #include <QPainterPath>
 #include <QQmlContext>
 #include <QQmlEngine>
+#include <QQuickItem>
 #include <QQuickWindow>
 #include <QRegion>
+#include <QMutex>
+#include <QMutexLocker>
+#include <QMetaObject>
 #include <QScopedValueRollback>
 #include <QScreen>
+#include <QScrollBar>
+#include <QAbstractScrollArea>
 #include <QStatusBar>
 #include <QSurfaceFormat>
 #include <QTabBar>
@@ -30,22 +36,31 @@
 #include <QToolBar>
 #include <QUrl>
 #include <QWindow>
+#include <cmath>
 
 #ifdef Q_OS_ANDROID
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+#include <QJniEnvironment>
 #include <QJniObject>
 #else
+#include <QAndroidJniEnvironment>
 #include <QAndroidJniObject>
+using QJniEnvironment = QAndroidJniEnvironment;
 using QJniObject = QAndroidJniObject;
 #endif
 #endif
 
 #include <KisMainWindow.h>
+#include <KisPart.h>
 #include <KisQQuickWidget.h>
 #include <KisViewManager.h>
+#include <KoViewTransformStillPoint.h>
+#include <KConfigGroup>
+#include <KSharedConfig>
 #include <kis_action.h>
 #include <kis_action_manager.h>
 #include <kis_canvas2.h>
+#include <kis_canvas_controller.h>
 #include <kis_config_notifier.h>
 
 namespace {
@@ -75,6 +90,204 @@ protected:
         p.drawRoundedRect(r, 14.0, 14.0);
     }
 };
+
+#ifdef Q_OS_ANDROID
+struct NativePinchCoalescer {
+    QMutex mutex;
+    bool flushScheduled {false};
+    bool needsReanchor {false};
+    bool hasUpdate {false};
+    double reanchorMidX {0.0};
+    double reanchorMidY {0.0};
+    double pendingMidX {0.0};
+    double pendingMidY {0.0};
+    double pendingScale {1.0};
+    double pendingRotDeg {0.0};
+    double accumSnapRot {0.0};
+    bool stillPointValid {false};
+    KoViewTransformStillPoint stillPoint;
+};
+
+NativePinchCoalescer &pinchCoalescer()
+{
+    static NativePinchCoalescer s;
+    return s;
+}
+
+void flushNativePinchOnQtThread()
+{
+    auto &c = pinchCoalescer();
+    bool doReanchor = false;
+    bool doUpdate = false;
+    double rMidX = 0.0, rMidY = 0.0;
+    double uMidX = 0.0, uMidY = 0.0;
+    double scale = 1.0, rotDeg = 0.0;
+
+    {
+        QMutexLocker lock(&c.mutex);
+        c.flushScheduled = false;
+        doReanchor = c.needsReanchor;
+        rMidX = c.reanchorMidX;
+        rMidY = c.reanchorMidY;
+        c.needsReanchor = false;
+
+        doUpdate = c.hasUpdate;
+        uMidX = c.pendingMidX;
+        uMidY = c.pendingMidY;
+        scale = c.pendingScale;
+        rotDeg = c.pendingRotDeg;
+        c.hasUpdate = false;
+        c.pendingScale = 1.0;
+        c.pendingRotDeg = 0.0;
+    }
+
+    KisMainWindow *mw = KisPart::instance() ? KisPart::instance()->currentMainwindow() : nullptr;
+    if (!mw || !mw->activeView() || !mw->activeView()->canvasBase()) {
+        return;
+    }
+    KisCanvas2 *canvas = mw->activeView()->canvasBase();
+    QWidget *cw = canvas->canvasWidget();
+    KisCanvasController *controller = static_cast<KisCanvasController *>(canvas->canvasController());
+    if (!cw || !controller) {
+        return;
+    }
+
+    const qreal dpr = qMax<qreal>(1.0, cw->devicePixelRatioF());
+    auto mapWinPxToCanvas = [&](double px, double py) -> QPointF {
+        const QPointF winLogical(px / dpr, py / dpr);
+        return cw->mapFrom(mw, winLogical);
+    };
+
+    if (doReanchor || !c.stillPointValid) {
+        const QPointF anchorPt = mapWinPxToCanvas(doReanchor ? rMidX : uMidX, doReanchor ? rMidY : uMidY);
+        c.stillPoint = canvas->coordinatesConverter()->makeWidgetStillPoint(anchorPt);
+        c.stillPointValid = true;
+        c.accumSnapRot = 0.0;
+    }
+
+    if (doUpdate) {
+        const QPointF curPt = mapWinPxToCanvas(uMidX, uMidY);
+        KoViewTransformStillPoint adjusted = c.stillPoint;
+        adjusted.second = curPt;
+
+        const qreal clampedScale = qBound<qreal>(0.25, scale, 4.0);
+        const qreal newZoom = canvas->viewConverter()->zoom() * clampedScale;
+        controller->setZoom(KoZoomMode::ZOOM_CONSTANT, newZoom, adjusted);
+
+        if (!qFuzzyIsNull(rotDeg)) {
+            const qreal postAngle = controller->rotation() + rotDeg;
+            const qreal snapDelta = (postAngle < 0.0)
+                ? (std::fmod(postAngle - 2.0, 45.0) + 2.0)
+                : (std::fmod(postAngle + 2.0, 45.0) - 2.0);
+            qreal appliedRot = rotDeg;
+            if (std::abs(snapDelta) <= 2.0 && std::abs(c.accumSnapRot) <= 2.0) {
+                c.accumSnapRot += rotDeg;
+                appliedRot = rotDeg - snapDelta;
+            } else {
+                appliedRot = rotDeg + c.accumSnapRot;
+                c.accumSnapRot = 0.0;
+            }
+            if (!qFuzzyIsNull(appliedRot)) {
+                controller->rotateCanvas(appliedRot, adjusted);
+            }
+        }
+    }
+}
+
+void JNICALL nativeOnPinchCallback(JNIEnv *env,
+                                   jobject obj,
+                                   jint phase,
+                                   jdouble midX,
+                                   jdouble midY,
+                                   jdouble scaleDelta,
+                                   jdouble rotDeg)
+{
+    Q_UNUSED(env);
+    Q_UNUSED(obj);
+
+    constexpr int PHASE_BEGIN = 0;
+    constexpr int PHASE_UPDATE = 1;
+    constexpr int PHASE_REANCHOR = 2;
+    constexpr int PHASE_END = 3;
+    constexpr int PHASE_TAP_UNDO = 4;
+    constexpr int PHASE_TAP_REDO = 5;
+
+    if (!qApp) {
+        return;
+    }
+
+    if (phase == PHASE_TAP_UNDO || phase == PHASE_TAP_REDO) {
+        const QString actionName = (phase == PHASE_TAP_UNDO)
+            ? QStringLiteral("edit_undo")
+            : QStringLiteral("edit_redo");
+        QMetaObject::invokeMethod(qApp, [actionName]() {
+            KisMainWindow *mw = KisPart::instance() ? KisPart::instance()->currentMainwindow() : nullptr;
+            if (mw && mw->viewManager() && mw->viewManager()->actionManager()) {
+                if (KisAction *act = mw->viewManager()->actionManager()->actionByName(actionName)) {
+                    act->trigger();
+                }
+            }
+        }, Qt::QueuedConnection);
+        return;
+    }
+
+    auto &c = pinchCoalescer();
+    bool schedule = false;
+    {
+        QMutexLocker lock(&c.mutex);
+        if (phase == PHASE_BEGIN || phase == PHASE_REANCHOR) {
+            c.needsReanchor = true;
+            c.reanchorMidX = midX;
+            c.reanchorMidY = midY;
+            c.pendingScale = 1.0;
+            c.pendingRotDeg = 0.0;
+            c.hasUpdate = false;
+            if (!c.flushScheduled) {
+                c.flushScheduled = true;
+                schedule = true;
+            }
+        } else if (phase == PHASE_UPDATE) {
+            c.pendingScale *= scaleDelta;
+            c.pendingRotDeg += rotDeg;
+            c.pendingMidX = midX;
+            c.pendingMidY = midY;
+            c.hasUpdate = true;
+            if (!c.flushScheduled) {
+                c.flushScheduled = true;
+                schedule = true;
+            }
+        } else if (phase == PHASE_END) {
+            c.stillPointValid = false;
+            c.hasUpdate = false;
+            c.pendingScale = 1.0;
+            c.pendingRotDeg = 0.0;
+        }
+    }
+
+    if (schedule) {
+        QMetaObject::invokeMethod(qApp, []() {
+            flushNativePinchOnQtThread();
+        }, Qt::QueuedConnection);
+    }
+}
+
+void ensureNativePinchJniRegistered()
+{
+    static bool sRegistered = false;
+    if (sRegistered) {
+        return;
+    }
+    static const JNINativeMethod kMethods[] = {
+        {"onNativePinch", "(IDDDD)V", reinterpret_cast<void *>(&nativeOnPinchCallback)}
+    };
+    QJniEnvironment env;
+    if (env.registerNativeMethods("org/krita/android/JNIWrappers",
+                                  kMethods,
+                                  sizeof(kMethods) / sizeof(kMethods[0]))) {
+        sRegistered = true;
+    }
+}
+#endif
 } // namespace
 
 TouchStudioOverlay::TouchStudioOverlay(KisViewManager *viewManager,
@@ -128,13 +341,14 @@ TouchStudioOverlay::TouchStudioOverlay(KisViewManager *viewManager,
                 });
     }
 
-    // Re-apply HUD geometry & Android edge-exclusion cleanly after resume from background
+    // Re-apply HUD geometry, re-sync QQuickWidget surfaces & Android edge-exclusion cleanly after resume
     if (auto *app = qobject_cast<QApplication *>(QCoreApplication::instance())) {
         app->installEventFilter(this);
         connect(app, &QGuiApplication::applicationStateChanged,
                 this, [this](Qt::ApplicationState state) {
                     if (state == Qt::ApplicationActive) {
-                        QTimer::singleShot(120, this, &TouchStudioOverlay::applyState);
+                        QTimer::singleShot(150, this, &TouchStudioOverlay::refreshOverlaysAfterResume);
+                        QTimer::singleShot(450, this, &TouchStudioOverlay::refreshOverlaysAfterResume);
                     }
                 });
     }
@@ -317,6 +531,54 @@ void TouchStudioOverlay::reapplyAndroidFullScreen()
 #endif
 }
 
+void TouchStudioOverlay::updateAndroidNativePinch(bool enabled)
+{
+#ifdef Q_OS_ANDROID
+    if (enabled) {
+        ensureNativePinchJniRegistered();
+    }
+    QJniObject::callStaticMethod<void>(
+        "org/krita/android/MainActivity",
+        "setNativePinchEnabled",
+        "(Z)V",
+        static_cast<jboolean>(enabled));
+#else
+    Q_UNUSED(enabled);
+#endif
+}
+
+void TouchStudioOverlay::refreshOverlaysAfterResume()
+{
+    applyState();
+    // On Android Qt 6, switching apps via system gesture can leave a QQuickWidget's
+    // MouseArea stuck holding the mouse grab (button frozen pressed/unresponsive while
+    // canvas still draws). Explicitly release any stuck grabber and re-raise cleanly!
+    KisQQuickWidget *overlays[] = {
+        m_galleryHome,
+        m_modeSwitchPill,
+        m_topBar,
+        m_sideBar,
+        m_contextToolBar,
+        m_animationBar,
+        m_restorePill,
+        m_popoverHost
+    };
+    for (KisQQuickWidget *w : overlays) {
+        if (w && w->isVisible()) {
+            if (QQuickWindow *qw = w->quickWindow()) {
+                if (QQuickItem *grabber = qw->mouseGrabberItem()) {
+                    grabber->ungrabMouse();
+                }
+            }
+            QEvent ungrab(QEvent::UngrabMouse);
+            QCoreApplication::sendEvent(w, &ungrab);
+            w->raise();
+            w->update();
+        }
+    }
+    repaintCanvasBehindOverlay();
+}
+
 void TouchStudioOverlay::setKritaCanvasOnly(bool on)
 {
     if (!m_viewManager || !m_viewManager->actionManager()) {
@@ -334,23 +596,25 @@ void TouchStudioOverlay::enforceDesktopChromeHidden()
     if (!m_mainWindow) {
         return;
     }
-    // Capture initial desktop chrome visibility BEFORE the very first hide so Desktop Mode restores cleanly
+    // Capture initial desktop chrome visibility BEFORE the very first hide so Desktop Mode restores cleanly.
+    // Note: applyState() runs before KisMainWindow::show(), where isVisible() is false even for widgets
+    // that will be shown! Use !isHidden() so Desktop Mode restores menus, status bar, toolbars & dockers!
     if (!m_chromeHidden) {
         if (QMenuBar *mb = m_mainWindow->menuBar()) {
-            m_savedMenuBarVisible = mb->isVisible();
+            m_savedMenuBarVisible = !mb->isHidden();
         }
         if (QStatusBar *sb = m_mainWindow->statusBar()) {
-            m_savedStatusBarVisible = sb->isVisible();
+            m_savedStatusBarVisible = !sb->isHidden();
         }
         m_savedToolBars.clear();
         const auto toolBars = m_mainWindow->findChildren<QToolBar *>();
         for (QToolBar *tb : toolBars) {
-            m_savedToolBars.append({tb, tb->isVisible()});
+            m_savedToolBars.append({tb, !tb->isHidden()});
         }
         m_savedDocks.clear();
         const auto docks = m_mainWindow->dockWidgets();
         for (QDockWidget *dock : docks) {
-            m_savedDocks.append({dock, dock->isVisible()});
+            m_savedDocks.append({dock, !dock->isHidden()});
         }
         m_chromeHidden = true;
     }
@@ -377,7 +641,7 @@ void TouchStudioOverlay::enforceDesktopChromeHidden()
             dock->hide();
         }
     }
-    // Hide QMdiArea tab bar & subwindow title bar so canvas is 100% edge-to-edge
+    // Hide QMdiArea tab bar & canvas scrollbars so Tablet Mode canvas is 100% edge-to-edge
     if (QMdiArea *mdi = m_mainWindow->findChild<QMdiArea *>()) {
         if (mdi->viewMode() != QMdiArea::TabbedView) {
             mdi->setViewMode(QMdiArea::TabbedView);
@@ -385,6 +649,11 @@ void TouchStudioOverlay::enforceDesktopChromeHidden()
         const auto tabBars = mdi->findChildren<QTabBar *>();
         for (QTabBar *tb : tabBars) {
             tb->hide();
+        }
+        const auto scrollAreas = mdi->findChildren<QAbstractScrollArea *>();
+        for (QAbstractScrollArea *sa : scrollAreas) {
+            sa->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+            sa->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         }
     }
 }
@@ -397,63 +666,139 @@ void TouchStudioOverlay::hideDesktopChrome()
 
     if (!m_chromeHidden) {
         if (QMenuBar *mb = m_mainWindow->menuBar()) {
-            m_savedMenuBarVisible = mb->isVisible();
+            m_savedMenuBarVisible = !mb->isHidden();
         }
         if (QStatusBar *sb = m_mainWindow->statusBar()) {
-            m_savedStatusBarVisible = sb->isVisible();
+            m_savedStatusBarVisible = !sb->isHidden();
         }
 
         m_savedToolBars.clear();
         const auto toolBars = m_mainWindow->findChildren<QToolBar *>();
         for (QToolBar *tb : toolBars) {
-            m_savedToolBars.append({tb, tb->isVisible()});
+            m_savedToolBars.append({tb, !tb->isHidden()});
         }
 
         m_savedDocks.clear();
         const auto docks = m_mainWindow->dockWidgets();
         for (QDockWidget *dock : docks) {
-            m_savedDocks.append({dock, dock->isVisible()});
+            m_savedDocks.append({dock, !dock->isHidden()});
         }
         m_chromeHidden = true;
     }
 
-    setKritaCanvasOnly(true);
     enforceDesktopChromeHidden();
     reapplyAndroidFullScreen();
 }
 
 void TouchStudioOverlay::restoreDesktopChrome()
 {
-    if (!m_mainWindow || !m_chromeHidden) {
+    if (!m_mainWindow) {
         return;
     }
 
-    setKritaCanvasOnly(false);
-
-    if (QMenuBar *mb = m_mainWindow->menuBar()) {
-        mb->setVisible(m_savedMenuBarVisible);
-    }
-    if (QStatusBar *sb = m_mainWindow->statusBar()) {
-        sb->setVisible(m_savedStatusBarVisible);
-    }
-    for (const auto &entry : qAsConst(m_savedToolBars)) {
-        if (entry.first) {
-            entry.first->setVisible(entry.second);
-        }
-    }
-    for (const auto &entry : qAsConst(m_savedDocks)) {
-        if (entry.first) {
-            entry.first->setVisible(entry.second);
-        }
-    }
-    if (QMdiArea *mdi = m_mainWindow->findChild<QMdiArea *>()) {
-        const auto tabBars = mdi->findChildren<QTabBar *>();
-        for (QTabBar *tb : tabBars) {
-            tb->show();
-        }
-    }
-
+    // Clear m_chromeHidden first so Desktop Chrome Lockdown eventFilter does not re-hide restored widgets!
     m_chromeHidden = false;
+
+    // Heal any persisted CanvasOnlyActive / MenuBar=Disabled / StatusBar=Disabled left in kritarc
+    // by earlier builds so upgrading users get full Krita Desktop menus, toolbars & dockers immediately!
+    {
+        KSharedConfigPtr cfg = KSharedConfig::openConfig();
+        cfg->group(QString()).writeEntry("CanvasOnlyActive", false);
+        KConfigGroup mwGrp = cfg->group(QStringLiteral("MainWindow"));
+        mwGrp.writeEntry("MenuBar", "Enabled");
+        mwGrp.writeEntry("StatusBar", "Enabled");
+    }
+
+    if (m_viewManager && m_viewManager->actionManager()) {
+        if (QAction *act = m_viewManager->actionManager()->actionByName(QStringLiteral("view_show_canvas_only"))) {
+            if (act->isChecked()) {
+                act->trigger();
+            }
+        }
+        if (QAction *mbAct = m_viewManager->actionManager()->actionByName(QStringLiteral("options_show_menubar"))) {
+            if (!mbAct->isChecked()) {
+                mbAct->setChecked(true);
+            }
+        }
+        if (QAction *dockAct = m_viewManager->actionManager()->actionByName(QStringLiteral("view_toggledockers"))) {
+            if (!dockAct->isChecked()) {
+                dockAct->trigger();
+            }
+        }
+    }
+
+    auto showDesktopWidgets = [this]() {
+        if (!m_mainWindow || (m_controller && m_controller->touchStudioEnabled())) {
+            return;
+        }
+        if (QMenuBar *mb = m_mainWindow->menuBar()) {
+            mb->setVisible(true);
+            mb->show();
+        }
+        if (QStatusBar *sb = m_mainWindow->statusBar()) {
+            sb->setVisible(true);
+            sb->show();
+        }
+
+        bool anyToolBarShown = false;
+        for (const auto &entry : qAsConst(m_savedToolBars)) {
+            if (entry.first && entry.second) {
+                entry.first->setVisible(true);
+                anyToolBarShown = true;
+            }
+        }
+        if (!anyToolBarShown) {
+            const auto toolBars = m_mainWindow->findChildren<QToolBar *>();
+            for (QToolBar *tb : toolBars) {
+                const QString name = tb->objectName();
+                if (name == QLatin1String("mainToolBar")
+                    || name == QLatin1String("BrushesAndStuff")
+                    || name == QLatin1String("editToolBar")
+                    || name.isEmpty()) {
+                    tb->setVisible(true);
+                }
+            }
+        }
+
+        bool anyDockShown = false;
+        for (const auto &entry : qAsConst(m_savedDocks)) {
+            if (entry.first && entry.second) {
+                entry.first->setVisible(true);
+                anyDockShown = true;
+            }
+        }
+        if (!anyDockShown) {
+            const auto docks = m_mainWindow->dockWidgets();
+            for (QDockWidget *dock : docks) {
+                const QString name = dock->objectName();
+                if (name == QLatin1String("ToolBox")
+                    || name == QLatin1String("KisLayerBox")
+                    || name == QLatin1String("ColorSelectorNg")
+                    || name == QLatin1String("PresetDocker")
+                    || name == QLatin1String("sharedtooldocker")) {
+                    dock->setVisible(true);
+                }
+            }
+        }
+
+        if (QMdiArea *mdi = m_mainWindow->findChild<QMdiArea *>()) {
+            const auto tabBars = mdi->findChildren<QTabBar *>();
+            for (QTabBar *tb : tabBars) {
+                tb->show();
+            }
+            const auto scrollAreas = mdi->findChildren<QAbstractScrollArea *>();
+            for (QAbstractScrollArea *sa : scrollAreas) {
+                sa->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+                sa->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+            }
+        }
+
+        m_mainWindow->updateGeometry();
+        m_mainWindow->update();
+    };
+
+    showDesktopWidgets();
+    QTimer::singleShot(100, this, showDesktopWidgets);
 }
 
 void TouchStudioOverlay::applyState()
@@ -467,6 +812,8 @@ void TouchStudioOverlay::applyState()
 
     const bool hasCanvas = (m_mainWindow->activeView() != nullptr);
     const bool enabled = m_controller->touchStudioEnabled();
+    const bool nativePinchOk = hasCanvas && (!enabled || m_controller->activePopover().isEmpty());
+    updateAndroidNativePinch(nativePinchOk);
 
     // Case 1: Desktop Mode — keep universal Menu button + Main Menu popover available everywhere
     if (!enabled) {

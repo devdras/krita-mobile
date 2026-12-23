@@ -40,6 +40,8 @@ private:
     void ensureWidgetsCreated();
     void setKritaCanvasOnly(bool on);
     void reapplyAndroidFullScreen();
+    void updateAndroidNativePinch(bool enabled);
+    void refreshOverlaysAfterResume();
     void enforceDesktopChromeHidden();
     void hideDesktopChrome();
     void restoreDesktopChrome();
