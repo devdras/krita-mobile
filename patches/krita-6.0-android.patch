@@ -674,7 +674,7 @@ index 7158848..d2c033a 100644
  #elif FF_API_AVIO_WRITE_NONCONST
  using WriteAvioPacketBuf = uint8_t *;
 diff --git a/libs/ui/input/kis_input_manager.cpp b/libs/ui/input/kis_input_manager.cpp
-index 78655f9..ff733bd 100644
+index 78655f9..54aa274 100644
 --- a/libs/ui/input/kis_input_manager.cpp
 +++ b/libs/ui/input/kis_input_manager.cpp
 @@ -639,11 +639,18 @@ bool KisInputManager::eventFilterImpl(QEvent * event)
@@ -713,12 +713,101 @@ index 78655f9..ff733bd 100644
          retval = true;
          event->setAccepted(true);
  
-@@ -970,13 +984,29 @@ bool KisInputManager::handleTouchBegin(QTouchEvent *touchEvent)
+@@ -728,6 +742,10 @@ bool KisInputManager::eventFilterImpl(QEvent * event)
+         d->popupWasActive = false;
+         if (startTouch(retval)) {
+             QTouchEvent *touchEvent = static_cast<QTouchEvent *>(event);
++#ifdef Q_OS_ANDROID
++            // Block Qt 6 Android from synthesizing conflicting mouse events for the entire touch sequence.
++            d->blockMouseEvents();
++#endif
+             KisAbstractInputAction::setInputManager(this);
+             d->lastPointCount = touchEvent->touchPoints().size();
+             d->startingPos = touchEvent->touchPoints().at(0).pos();
+@@ -758,6 +776,9 @@ bool KisInputManager::eventFilterImpl(QEvent * event)
+                 d->touchStrokeStarted = false;
+             }
+             d->resetCompressor();
++#ifdef Q_OS_ANDROID
++            retval = true;
++#endif
+             event->accept();
+         }
+         break;
+@@ -773,7 +794,17 @@ bool KisInputManager::eventFilterImpl(QEvent * event)
+         d->debugEvent<QTouchEvent, false>(event);
+ 
+         int eventPointCount = touchEvent->touchPoints().size();
++#ifdef Q_OS_ANDROID
++        int activePointCount = 0;
++        for (const auto &pt : touchEvent->touchPoints()) {
++            if (pt.state() != Qt::TouchPointReleased) {
++                ++activePointCount;
++            }
++        }
++        d->lastPointCount = activePointCount > 0 ? activePointCount : eventPointCount;
++#else
+         d->lastPointCount = eventPointCount;
++#endif
+         if (!d->touchStrokeStarted && !d->touchStrokeBlocked) {
+             d->touchStrokeBlocked = d->lastPointCount > 1;
+         }
+@@ -791,6 +822,17 @@ bool KisInputManager::eventFilterImpl(QEvent * event)
+             d->cancelTouchHoldTimer();
+             retval = d->matcher.touchEndEvent(touchEvent);
+         } else {
++#endif
++#ifdef Q_OS_ANDROID
++            // If a 2nd finger lands while 1-finger touch-hold is still buffering,
++            // discard stale 1-finger buffered events and start the multi-touch gesture cleanly!
++            if (activePointCount >= 2 && d->isPendingTouchHold()) {
++                d->cancelTouchHoldTimer();
++                d->clearBufferedTouchEvents();
++                d->touchStrokeBlocked = true;
++                handleTouchBegin(touchEvent);
++                retval = handleTouchUpdate(touchEvent);
++            } else
+ #endif
+             // Touch hold shortcuts need to buffer events, see TouchBegin.
+             if (touchHoldBufferUpdate(touchEvent)) {
+@@ -802,8 +844,12 @@ bool KisInputManager::eventFilterImpl(QEvent * event)
+         }
+ #endif
+         // if the event isn't handled, Qt starts to send MouseEvents
++#ifdef Q_OS_ANDROID
++        retval = true;
++#else
+         if (!KisConfig(true).disableTouchOnCanvas())
+             retval = true;
++#endif
+ 
+         event->accept();
+         break;
+@@ -843,8 +889,12 @@ bool KisInputManager::eventFilterImpl(QEvent * event)
+         d->touchStrokeBlocked = false;
+ 
+         // if the event isn't handled, Qt starts to send MouseEvents
++#ifdef Q_OS_ANDROID
++        retval = true;
++#else
+         if (!KisConfig(true).disableTouchOnCanvas())
+             retval = true;
++#endif
+ 
+         event->accept();
+         break;
+@@ -970,13 +1020,36 @@ bool KisInputManager::handleTouchBegin(QTouchEvent *touchEvent)
  
  bool KisInputManager::handleTouchUpdate(QTouchEvent *touchEvent)
  {
-+    const int pointCount = touchEvent->touchPoints().count();
 +#ifdef Q_OS_ANDROID
++    int activePointCount = 0;
++    for (const auto &pt : touchEvent->touchPoints()) {
++        if (pt.state() != Qt::TouchPointReleased) {
++            ++activePointCount;
++        }
++    }
++    const int pointCount = activePointCount;
 +    // If a 2nd finger lands after Finger 1 jittered into a premature touch stroke,
 +    // immediately cancel the stroke and hand off cleanly to 2-finger pinch-zoom / pan!
 +    if (pointCount >= 2 && d->touchStrokeStarted) {
@@ -731,6 +820,7 @@ index 78655f9..ff733bd 100644
 +    }
 +    const qreal touchStrokeSlop = 6.0;
 +#else
++    const int pointCount = touchEvent->touchPoints().count();
 +    const qreal touchStrokeSlop = 1.0;
 +#endif
      QPointF currentPos = touchEvent->touchPoints().at(0).pos();
@@ -747,14 +837,24 @@ index 78655f9..ff733bd 100644
          if (!d->touchStrokeStarted) {
              // we start it here not in TouchBegin, because Qt::TouchPointStationary doesn't work with hpdi devices.
 diff --git a/libs/ui/input/kis_shortcut_matcher.cpp b/libs/ui/input/kis_shortcut_matcher.cpp
-index 24c5590..be797cb 100644
+index 24c5590..1897564 100644
 --- a/libs/ui/input/kis_shortcut_matcher.cpp
 +++ b/libs/ui/input/kis_shortcut_matcher.cpp
-@@ -416,29 +416,40 @@ bool KisShortcutMatcher::touchUpdateEvent(QTouchEvent *event)
+@@ -416,29 +416,54 @@ bool KisShortcutMatcher::touchUpdateEvent(QTouchEvent *event)
  {
      DEBUG_TOUCH_ACTION("entered", event)
  
++#ifdef Q_OS_ANDROID
++    int activePointCount = 0;
++    for (const auto &pt : event->touchPoints()) {
++        if (pt.state() != Qt::TouchPointReleased) {
++            ++activePointCount;
++        }
++    }
++    const int touchPointCount = activePointCount;
++#else
 +    const int touchPointCount = event->touchPoints().size();
++#endif
 +
      if (m_d->isTouchHeld) {
 -        KIS_SAFE_ASSERT_RECOVER_RETURN_VALUE(m_d->touchShortcut, false);
@@ -777,10 +877,14 @@ index 24c5590..be797cb 100644
  
 -    const int touchPointCount = event->touchPoints().size();
      // check whether the touchpoints are relatively stationary or have been moved for dragging.
-+    // For 2-finger pinch/pan, use a crisp 4px drag threshold so zoom/pan starts instantly (Procreate/IP feel).
-+    const qreal slopSq = (touchPointCount == 2) ? 16.0 : TOUCH_SLOP_SQUARED;
++    // For 2-finger pinch/pan, use a crisp 6px drag threshold (preserves 2-finger tap Undo while
++    // starting pinch/pan on the very first frame fingers move).
++    const qreal slopSq = (touchPointCount == 2) ? 36.0 : TOUCH_SLOP_SQUARED;
      for (int i = 0; i < event->touchPoints().size() && !m_d->isTouchDragDetected; ++i) {
          const QTouchEvent::TouchPoint &touchPoint = event->touchPoints().at(i);
++        if (touchPoint.state() == Qt::TouchPointReleased) {
++            continue;
++        }
          const QPointF delta = touchPoint.pos() - touchPoint.startPos();
          const qreal deltaSquared = delta.x() * delta.x() + delta.y() * delta.y();
 -        // if the drag is detected, until the next TouchBegin even, we'll be assuming the gesture to be of dragging
@@ -798,11 +902,113 @@ index 24c5590..be797cb 100644
      if (m_d->matchingIteration <= numIterations && !m_d->isTouchDragDetected) {
          m_d->matchingIteration++;
          setMaxTouchPointEvent(event);
+@@ -447,6 +472,29 @@ bool KisShortcutMatcher::touchUpdateEvent(QTouchEvent *event)
+     }
+ 
+     if (m_d->isTouchDragDetected) {
++#ifdef Q_OS_ANDROID
++        // If a finger was lifted so active count dropped out of the running shortcut's range
++        // (e.g. 2->1 during pinch), cleanly end the touch shortcut right away!
++        if (m_d->touchShortcut && (!m_d->touchShortcut->matchDragType(event) || touchPointCount == 0
++                                   || (touchPointCount == 1 && event->touchPoints().size() > 1))) {
++            DEBUG_TOUCH_ACTION("ending", event)
++            retval = tryEndTouchShortcut(event);
++        }
++        // On Android, always allow 2-finger pinch/pan to start even if a finger was previously
++        // lifted/replanted or a 3rd finger briefly grazed (never lock out pinch!).
++        if (!hasRunningShortcut() && (touchPointCount >= m_d->maxTouchPoints || touchPointCount == 2)) {
++            m_d->maxTouchPoints = touchPointCount;
++            DEBUG_TOUCH_ACTION("starting", event);
++            retval = tryRunTouchShortcut(event);
++        } else if (m_d->touchShortcut) {
++            if (event->touchPointStates() & Qt::TouchPointPressed) {
++                m_d->touchShortcut->action()->begin(m_d->touchShortcut->shortcutIndex(), event);
++            } else {
++                m_d->touchShortcut->action()->inputEvent(event);
++            }
++            retval = true;
++        }
++#else
+         if (m_d->touchShortcut && !m_d->touchShortcut->matchDragType(event)) {
+             DEBUG_TOUCH_ACTION("ending", event)
+             // we should end the event as an event with more touchpoints was received
+@@ -473,6 +521,7 @@ bool KisShortcutMatcher::touchUpdateEvent(QTouchEvent *event)
+             }
+             retval = true;
+         }
++#endif
+     } else {
+         // triggered if a new finger was added, which might result in shortcut not matching the action
+         if ((event->touchPointStates() & Qt::TouchPointReleased) == Qt::TouchPointReleased && !hasRunningShortcut()) {
+diff --git a/libs/ui/input/kis_touch_shortcut.cpp b/libs/ui/input/kis_touch_shortcut.cpp
+index b2879b4..7e56540 100644
+--- a/libs/ui/input/kis_touch_shortcut.cpp
++++ b/libs/ui/input/kis_touch_shortcut.cpp
+@@ -94,6 +94,21 @@ bool KisTouchShortcut::matchHoldType(QTouchEvent *event)
+ 
+ bool KisTouchShortcut::matchTouchPoint(QTouchEvent *event)
+ {
++#ifdef Q_OS_ANDROID
++    int count = 0;
++    if (event->type() == QEvent::TouchUpdate) {
++        for (const auto &pt : event->touchPoints()) {
++            if (pt.state() != Qt::TouchPointReleased) {
++                ++count;
++            }
++        }
++    }
++    if (count == 0) {
++        count = event->touchPoints().count();
++    }
++#else
++    const int count = event->touchPoints().count();
++#endif
+     return (!d->disableOnTouchPainting || KisConfig(true).disableTouchOnCanvas())
+-        && event->touchPoints().count() >= d->minTouchPoints && event->touchPoints().count() <= d->maxTouchPoints;
++        && count >= d->minTouchPoints && count <= d->maxTouchPoints;
+ }
 diff --git a/libs/ui/input/kis_zoom_and_rotate_action.cpp b/libs/ui/input/kis_zoom_and_rotate_action.cpp
-index 13f9a41..3b9f99f 100644
+index 13f9a41..b4fc3d0 100644
 --- a/libs/ui/input/kis_zoom_and_rotate_action.cpp
 +++ b/libs/ui/input/kis_zoom_and_rotate_action.cpp
-@@ -68,10 +68,20 @@ void KisZoomAndRotateAction::begin(int shortcut, QEvent *event)
+@@ -28,10 +28,36 @@ public:
+     qreal previousAngle {0.0};
+     qreal initialReferenceAngle {0.0};
+     qreal accumRotationAngle {0.0};
++    int pointId0 {-1};
++    int pointId1 {-1};
++    bool rotationUnlocked {false};
+ 
+     KoViewTransformStillPoint actionStillPoint;
+ };
+ 
++static bool extractTwoActivePoints(QTouchEvent *tevent,
++                                   QPointF &p0, QPointF &p1,
++                                   int &id0, int &id1)
++{
++    if (!tevent) return false;
++    int found = 0;
++    for (const auto &pt : tevent->touchPoints()) {
++        if (pt.state() == Qt::TouchPointReleased) {
++            continue;
++        }
++        if (found == 0) {
++            p0 = pt.pos();
++            id0 = pt.id();
++            ++found;
++        } else if (found == 1) {
++            p1 = pt.pos();
++            id1 = pt.id();
++            return true;
++        }
++    }
++    return false;
++}
++
+ KisZoomAndRotateAction::KisZoomAndRotateAction()
+     : KisAbstractInputAction ("Zoom and Rotate Canvas")
+     , d(new Private)
+@@ -68,11 +94,27 @@ void KisZoomAndRotateAction::begin(int shortcut, QEvent *event)
  
      if (touchEvent && touchEvent->touchPoints().size() > 0) {
          d->shortcutIndex = shortcut;
@@ -810,36 +1016,57 @@ index 13f9a41..3b9f99f 100644
 -        d->lastDistance = 0;
 -        d->previousAngle = 0;
 -        d->initialReferenceAngle = 0;
-+        if (touchEvent->touchPoints().size() > 1) {
-+            const QPointF p0 = touchEvent->touchPoints().at(0).pos();
-+            const QPointF p1 = touchEvent->touchPoints().at(1).pos();
++        d->rotationUnlocked = false;
+         d->accumRotationAngle = 0;
++
++        QPointF p0, p1;
++        int id0 = -1, id1 = -1;
++        if (extractTwoActivePoints(touchEvent, p0, p1, id0, id1)) {
++            d->pointId0 = id0;
++            d->pointId1 = id1;
 +            d->lastPosition = (p0 + p1) * 0.5;
 +            d->lastDistance = QLineF(p0, p1).length();
 +            const QPointF slope = p1 - p0;
 +            d->previousAngle = std::atan2(slope.y(), slope.x());
 +            d->initialReferenceAngle = d->previousAngle;
 +        } else {
++            d->pointId0 = -1;
++            d->pointId1 = -1;
 +            d->lastPosition = touchEvent->touchPoints().at(0).pos();
 +            d->lastDistance = 0;
 +            d->previousAngle = 0;
 +            d->initialReferenceAngle = 0;
 +        }
-         d->accumRotationAngle = 0;
          d->actionStillPoint = inputManager()->canvas()->coordinatesConverter()->makeWidgetStillPoint(d->lastPosition);
      }
-@@ -99,20 +109,32 @@ void KisZoomAndRotateAction::inputEvent(QEvent *event)
- 
-             const QPointF p0 = tevent->touchPoints().at(0).pos();
-             const QPointF p1 = tevent->touchPoints().at(1).pos();
+ }
+@@ -95,24 +137,45 @@ void KisZoomAndRotateAction::inputEvent(QEvent *event)
+     switch (event->type()) {
+     case QEvent::TouchUpdate: {
+         QTouchEvent *tevent = dynamic_cast<QTouchEvent *>(event);
+-        if (tevent && tevent->touchPoints().size() > 1) {
++        QPointF p0, p1;
++        int id0 = -1, id1 = -1;
++        if (extractTwoActivePoints(tevent, p0, p1, id0, id1)) {
 +            const QPointF mid = (p0 + p1) * 0.5;
 +            const float dist = QLineF(p0, p1).length();
-+
+ 
+-            const QPointF p0 = tevent->touchPoints().at(0).pos();
+-            const QPointF p1 = tevent->touchPoints().at(1).pos();
 +            if (dist < 10.0f) {
 +                return;
 +            }
-+            if (d->lastDistance < 10.0f) {
++            // Re-anchor smoothly if fingers were replanted or initial distance was unset — zero jump!
++            if (d->lastDistance < 10.0f || id0 != d->pointId0 || id1 != d->pointId1) {
++                d->pointId0 = id0;
++                d->pointId1 = id1;
 +                d->lastPosition = mid;
 +                d->lastDistance = dist;
++                const QPointF slope = p1 - p0;
++                d->previousAngle = std::atan2(slope.y(), slope.x());
++                d->initialReferenceAngle = d->previousAngle;
++                d->rotationUnlocked = false;
++                d->accumRotationAngle = 0;
 +                d->actionStillPoint = inputManager()->canvas()->coordinatesConverter()->makeWidgetStillPoint(mid);
 +                return;
 +            }
@@ -857,13 +1084,43 @@ index 13f9a41..3b9f99f 100644
 -            adjustedStillPoint.second = p0;
 +            adjustedStillPoint.second = mid;
              controller->setZoom(KoZoomMode::ZOOM_CONSTANT, newZoom, adjustedStillPoint);
-             controller->rotateCanvas(rotationAngle, adjustedStillPoint);
+-            controller->rotateCanvas(rotationAngle, adjustedStillPoint);
++            if (!qFuzzyIsNull(rotationAngle)) {
++                controller->rotateCanvas(rotationAngle, adjustedStillPoint);
++            }
  
 -            d->lastPosition = p0;
 +            d->lastPosition = mid;
              d->lastDistance = dist;
  
              return;
+@@ -138,10 +201,26 @@ qreal KisZoomAndRotateAction::canvasRotationAngle(QPointF p0, QPointF p1)
+     switch (d->shortcutIndex) {
+     case ContinuousRotateMode: {
+         if (!d->previousAngle) {
++            d->previousAngle = currentAngle;
++            d->initialReferenceAngle = currentAngle;
++            return 0;
++        }
++        // Procreate-style 5° initial rotation deadzone: keeps pure pinch-zoom / pan rock-steady
++        // and avoids calling rotateCanvas() on every frame when the user is only zooming/panning.
++        if (!d->rotationUnlocked) {
++            qreal totalDeg = (180.0 / M_PI) * (currentAngle - d->initialReferenceAngle);
++            if (totalDeg > 180.0) totalDeg -= 360.0;
++            if (totalDeg < -180.0) totalDeg += 360.0;
++            if (std::abs(totalDeg) < 5.0) {
++                return 0;
++            }
++            d->rotationUnlocked = true;
+             d->previousAngle = currentAngle;
+             return 0;
+         }
+         qreal rotationAngle = (180 / M_PI) * (currentAngle - d->previousAngle);
++        if (rotationAngle > 180.0) rotationAngle -= 360.0;
++        if (rotationAngle < -180.0) rotationAngle += 360.0;
+         d->previousAngle = currentAngle;
+ 
+         KisCanvas2 *canvas = inputManager()->canvas();
 diff --git a/libs/ui/opengl/kis_opengl.h b/libs/ui/opengl/kis_opengl.h
 index e0616db..fb221c7 100644
 --- a/libs/ui/opengl/kis_opengl.h
@@ -897,6 +1154,32 @@ index e0616db..fb221c7 100644
  
  #include <QSurfaceFormat>
  #include <QStringList>
+diff --git a/libs/ui/widgets/kis_floating_message.cpp b/libs/ui/widgets/kis_floating_message.cpp
+index 24e8e25..0d0c4be 100644
+--- a/libs/ui/widgets/kis_floating_message.cpp
++++ b/libs/ui/widgets/kis_floating_message.cpp
+@@ -111,7 +111,9 @@ void KisFloatingMessage::showMessage()
+ 
+     QRect geom = determineMetrics(fontMetrics().horizontalAdvance('x'));
+     setGeometry(geom);
++#ifndef Q_OS_ANDROID
+     setWindowOpacity(OSD_WINDOW_OPACITY);
++#endif
+ 
+     QRect rect(QPoint(), geom.size());
+     rect.adjust(m_m, m_m, -m_m, -m_m);
+@@ -255,7 +257,11 @@ void KisFloatingMessage::removeMessage()
+ 
+ void KisFloatingMessage::updateOpacity(int value)
+ {
++#ifndef Q_OS_ANDROID
+     setWindowOpacity(OSD_WINDOW_OPACITY / 10.0 * (10 - value));
++#else
++    Q_UNUSED(value);
++#endif
+ }
+ 
+ void KisFloatingMessage::widgetDeleted()
 diff --git a/libs/widgetutils/CMakeLists.txt b/libs/widgetutils/CMakeLists.txt
 index 6d44ab7..23f39aa 100644
 --- a/libs/widgetutils/CMakeLists.txt

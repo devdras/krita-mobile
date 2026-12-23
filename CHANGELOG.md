@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.13.0 — 2026-12-23
+- **Overhauled Android Multi-Touch Pinch-to-Zoom, Pan & Rotate (Krita 5.2 Parity + Procreate Smoothness):**
+  - Eliminated Qt 6 Android synthetic mouse leaks during touch gestures when Finger Painting is OFF (`blockMouseEvents()` + always accepting `TouchBegin`/`TouchUpdate`/`TouchEnd` on Android).
+  - Discarded stale 1-finger `touchHoldTimer` buffered events as soon as a 2nd finger lands, removing the timing-window inconsistency.
+  - Counted only active (non-released) touch points in `KisShortcutMatcher` and `KisTouchShortcut` and removed `maxTouchPoints` lockout so lifting/replanting a finger or brief 3-finger palm grazes never kill pinch-to-zoom.
+  - Tracked active finger IDs in `KisZoomAndRotateAction` for zero-jump finger replants, added a 5° initial rotation deadzone so pure pinch/pan stays rock-steady, and skipped `rotateCanvas()` when rotation is zero.
+  - Guarded `KisFloatingMessage::setWindowOpacity()` on Android to eliminate 60fps window-opacity warnings and UI-thread stalls during zoom/rotate.
+
 ## 0.12.0 — 2026-12-23
 - **Procreate/Infinite Painter-Grade Pinch-to-Zoom & 2-Finger Pan:**
   - Yield 1-finger touch-hold (`isTouchHeld`) immediately whenever a 2nd finger lands (eliminates the "time limit" lockout).
