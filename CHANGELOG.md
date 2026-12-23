@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.14.0 — 2026-12-23
+- **Direct Android 2-Finger Pinch-to-Zoom, Pan & Rotate Engine:**
+  - Replaced Krita's multi-variable `KisShortcutMatcher` pinch routing on Android with a clean, zero-dependency 3-state handler (`Idle → Armed → Active/Paused`) directly in `KisInputManager` using Qt 6 native `touchEvent->points()`.
+  - Completely bypasses `touchHoldTimer`, `matchingIteration`, `maxTouchPoints`, and deprecated `startPos()`, making 2-finger pinch-zoom, midpoint pan, 5°-deadzone rotation, finger replant, and 2-finger tap Undo 100% deterministic regardless of Finger Painting ON/OFF or finger landing order.
+  - Reverted `kis_shortcut_matcher.cpp`, `kis_touch_shortcut.cpp`, and `kis_zoom_and_rotate_action.cpp` back to clean upstream Krita 6.
+
 ## 0.13.1 — 2026-12-23
 - **Fixed Remaining Intermittent Pinch-to-Zoom Drops:**
   - Reset `moveEventCompressor` when a 2nd finger cancels a 1-finger stroke or touch-hold buffer so stale queued 1-finger `TouchUpdate` events can never abort an active 2-finger pinch.
