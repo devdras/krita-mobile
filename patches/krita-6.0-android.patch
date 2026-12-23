@@ -746,6 +746,124 @@ index 78655f9..ff733bd 100644
          d->previousPos = currentPos;
          if (!d->touchStrokeStarted) {
              // we start it here not in TouchBegin, because Qt::TouchPointStationary doesn't work with hpdi devices.
+diff --git a/libs/ui/input/kis_shortcut_matcher.cpp b/libs/ui/input/kis_shortcut_matcher.cpp
+index 24c5590..be797cb 100644
+--- a/libs/ui/input/kis_shortcut_matcher.cpp
++++ b/libs/ui/input/kis_shortcut_matcher.cpp
+@@ -416,29 +416,40 @@ bool KisShortcutMatcher::touchUpdateEvent(QTouchEvent *event)
+ {
+     DEBUG_TOUCH_ACTION("entered", event)
+ 
++    const int touchPointCount = event->touchPoints().size();
++
+     if (m_d->isTouchHeld) {
+-        KIS_SAFE_ASSERT_RECOVER_RETURN_VALUE(m_d->touchShortcut, false);
+-        m_d->touchShortcut->action()->inputEvent(event);
+-        return true;
++        // If a 2nd finger lands while a 1-finger hold is active, yield immediately to 2-finger pinch/pan!
++        if (touchPointCount >= 2) {
++            tryEndTouchShortcut(event);
++            m_d->isTouchHeld = false;
++            m_d->isTouchDragDetected = false;
++            m_d->maxTouchPoints = touchPointCount;
++        } else {
++            KIS_SAFE_ASSERT_RECOVER_RETURN_VALUE(m_d->touchShortcut, false);
++            m_d->touchShortcut->action()->inputEvent(event);
++            return true;
++        }
+     }
+ 
+     bool retval = false;
+ 
+-    const int touchPointCount = event->touchPoints().size();
+     // check whether the touchpoints are relatively stationary or have been moved for dragging.
++    // For 2-finger pinch/pan, use a crisp 4px drag threshold so zoom/pan starts instantly (Procreate/IP feel).
++    const qreal slopSq = (touchPointCount == 2) ? 16.0 : TOUCH_SLOP_SQUARED;
+     for (int i = 0; i < event->touchPoints().size() && !m_d->isTouchDragDetected; ++i) {
+         const QTouchEvent::TouchPoint &touchPoint = event->touchPoints().at(i);
+         const QPointF delta = touchPoint.pos() - touchPoint.startPos();
+         const qreal deltaSquared = delta.x() * delta.x() + delta.y() * delta.y();
+-        // if the drag is detected, until the next TouchBegin even, we'll be assuming the gesture to be of dragging
++        // if the drag is detected, until the next TouchBegin event, we'll be assuming the gesture to be of dragging
+         // type.
+-        m_d->isTouchDragDetected = deltaSquared > TOUCH_SLOP_SQUARED;
++        m_d->isTouchDragDetected = deltaSquared > slopSq;
+     }
+ 
+     // for a first few events we don't process the events right away. But analyze and keep track of the event with most
+     // touchpoints. This is done to prevent conditions where in three-finger-tap, two-finger-tap be preceded due to
+     // latency
+-    const int numIterations = 10;
++    const int numIterations = (touchPointCount == 2) ? 3 : 10;
+     if (m_d->matchingIteration <= numIterations && !m_d->isTouchDragDetected) {
+         m_d->matchingIteration++;
+         setMaxTouchPointEvent(event);
+diff --git a/libs/ui/input/kis_zoom_and_rotate_action.cpp b/libs/ui/input/kis_zoom_and_rotate_action.cpp
+index 13f9a41..3b9f99f 100644
+--- a/libs/ui/input/kis_zoom_and_rotate_action.cpp
++++ b/libs/ui/input/kis_zoom_and_rotate_action.cpp
+@@ -68,10 +68,20 @@ void KisZoomAndRotateAction::begin(int shortcut, QEvent *event)
+ 
+     if (touchEvent && touchEvent->touchPoints().size() > 0) {
+         d->shortcutIndex = shortcut;
+-        d->lastPosition = touchEvent->touchPoints().at(0).pos();
+-        d->lastDistance = 0;
+-        d->previousAngle = 0;
+-        d->initialReferenceAngle = 0;
++        if (touchEvent->touchPoints().size() > 1) {
++            const QPointF p0 = touchEvent->touchPoints().at(0).pos();
++            const QPointF p1 = touchEvent->touchPoints().at(1).pos();
++            d->lastPosition = (p0 + p1) * 0.5;
++            d->lastDistance = QLineF(p0, p1).length();
++            const QPointF slope = p1 - p0;
++            d->previousAngle = std::atan2(slope.y(), slope.x());
++            d->initialReferenceAngle = d->previousAngle;
++        } else {
++            d->lastPosition = touchEvent->touchPoints().at(0).pos();
++            d->lastDistance = 0;
++            d->previousAngle = 0;
++            d->initialReferenceAngle = 0;
++        }
+         d->accumRotationAngle = 0;
+         d->actionStillPoint = inputManager()->canvas()->coordinatesConverter()->makeWidgetStillPoint(d->lastPosition);
+     }
+@@ -99,20 +109,32 @@ void KisZoomAndRotateAction::inputEvent(QEvent *event)
+ 
+             const QPointF p0 = tevent->touchPoints().at(0).pos();
+             const QPointF p1 = tevent->touchPoints().at(1).pos();
++            const QPointF mid = (p0 + p1) * 0.5;
++            const float dist = QLineF(p0, p1).length();
++
++            if (dist < 10.0f) {
++                return;
++            }
++            if (d->lastDistance < 10.0f) {
++                d->lastPosition = mid;
++                d->lastDistance = dist;
++                d->actionStillPoint = inputManager()->canvas()->coordinatesConverter()->makeWidgetStillPoint(mid);
++                return;
++            }
+ 
+             const qreal rotationAngle = canvasRotationAngle(p0, p1);
+-            const float dist = QLineF(p0, p1).length();
+-            const float scaleDelta = qFuzzyCompare(1.0f, 1.0f + d->lastDistance) ? 1.f : dist / d->lastDistance;
++            const float rawScaleDelta = dist / d->lastDistance;
++            const float scaleDelta = qBound(0.5f, rawScaleDelta, 2.0f);
+ 
+             KisCanvas2 *canvas = inputManager()->canvas();
+             KisCanvasController *controller = static_cast<KisCanvasController *>(canvas->canvasController());
+             const qreal newZoom = canvas->viewConverter()->zoom() * scaleDelta;
+             KoViewTransformStillPoint adjustedStillPoint = d->actionStillPoint;
+-            adjustedStillPoint.second = p0;
++            adjustedStillPoint.second = mid;
+             controller->setZoom(KoZoomMode::ZOOM_CONSTANT, newZoom, adjustedStillPoint);
+             controller->rotateCanvas(rotationAngle, adjustedStillPoint);
+ 
+-            d->lastPosition = p0;
++            d->lastPosition = mid;
+             d->lastDistance = dist;
+ 
+             return;
 diff --git a/libs/ui/opengl/kis_opengl.h b/libs/ui/opengl/kis_opengl.h
 index e0616db..fb221c7 100644
 --- a/libs/ui/opengl/kis_opengl.h

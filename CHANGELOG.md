@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.12.0 — 2026-12-23
+- **Procreate/Infinite Painter-Grade Pinch-to-Zoom & 2-Finger Pan:**
+  - Yield 1-finger touch-hold (`isTouchHeld`) immediately whenever a 2nd finger lands (eliminates the "time limit" lockout).
+  - Reduced 2-finger drag detection threshold to `4px` and max wait to `3` frames (down from `10`) for instant gesture response.
+  - Anchored `KisZoomAndRotateAction` zoom, pan, and rotation to the **2-finger midpoint** `(p0 + p1) / 2` instead of Finger 0, initialized distance/angle on `begin()`, and clamped scale glitch spikes.
+- **Fast Incremental Build Fix:** Prevented `fast` / `fast-touchstudio` Gradle repackaging from overwriting `androiddeployqt`'s expanded `AndroidManifest.xml`.
+
 ## 0.11.0 — 2026-12-23
 - **Android 15/16 Camera Cutout Safe Area:** Attached runtime `WindowInsets` listener on `android.R.id.content` (avoiding `QtActivity`'s `decorView` overwrite) reading `displayCutout()` + `statusBars()`/`navigationBars()` and physically padding the Qt root viewport with a `#000000` black bezel below the front-facing camera cutout on devices where API 35/36 enforces edge-to-edge (#24).
 

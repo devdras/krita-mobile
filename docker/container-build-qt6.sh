@@ -93,10 +93,9 @@ run_incremental_gradle_apk() {
     mkdir -p "${apk_src}"
     cp -a /src/krita/packaging/android/apk/. "${apk_src}/"
     cp -f /wd/krita/_build/version.properties "${apk_src}/version.properties"
-    # Sync updated Java/res/manifest into Gradle project without wiping build/ cache
+    # Sync updated Java/res into Gradle project without wiping build/ cache or androiddeployqt's expanded AndroidManifest.xml
     cp -a "${apk_src}/src/." "${apk_out}/src/" 2>/dev/null || true
     cp -a "${apk_src}/res/." "${apk_out}/res/" 2>/dev/null || true
-    cp -f "${apk_src}/AndroidManifest.xml" "${apk_out}/AndroidManifest.xml" 2>/dev/null || true
     cp -f "${apk_src}/version.properties" "${apk_out}/version.properties" 2>/dev/null || true
     # Copy any freshly compiled Touch Studio / Krita .so libs directly into Gradle's libs/arm64-v8a
     for lib in kritatouchstudio.so kritatooltransform.so; do
