@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.10.0 — 2026-12-23
+- **Infinite Painter-Style Tools Menu:** Reorganized `Tools` with category tabs (`All | Create | Guides | Edit | View`) covering `CREATE`, `GUIDES & SYMMETRY`, `EDIT & TRANSFORM`, and `VIEW & STUDIO`.
+- **Exposed Native Krita Tools:** Added **Line**, **Rectangle**, **Ellipse**, **Curve (Bezier)**, **Polygon**, **Polyline**, **Gradient**, **Enclose & Fill**, and **Smart Patch** (content-aware remove) directly to the Tools menu.
+- **1-Tap Tool Context Bars:** Added bottom switcher bars for Shapes (`Line | Rect | Ellipse | Curve | Polygon | Polyline | Options | Done`), `Gradient`, `Enclose & Fill`, and `Smart Patch`.
+
 ## 0.9.0 — 2026-12-23
 - **Fixed Pinch-to-Zoom & 2-Finger Pan Regression:** Cancels premature 1-finger touch stroke and hands off cleanly to 2-finger pinch/zoom/pan whenever a 2nd finger lands, plus raised Android 1-finger stroke start slop from `1px` to `6px` to ignore micro-jitter (#21).
 - **Smooth Anti-Aliased Panel Corners:** Disconnected `KisQQuickWidget::updatePaletteFromConfig` from resetting `clearColor` to opaque gray and removed the jagged 1-bit `QWidget::setMask`, restoring silky-smooth native OpenGL rounded corners (#22).

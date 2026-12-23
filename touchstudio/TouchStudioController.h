@@ -51,6 +51,7 @@ class TouchStudioController : public QObject
     Q_PROPERTY(QVariantList recentColors READ recentColors NOTIFY recentColorsChanged)
     Q_PROPERTY(QString activeTool READ activeTool NOTIFY activeToolChanged)
     Q_PROPERTY(QString activeSelectionToolId READ activeSelectionToolId NOTIFY activeToolChanged)
+    Q_PROPERTY(QString activeNativeToolId READ activeNativeToolId NOTIFY activeToolChanged)
     Q_PROPERTY(bool eraserMode READ eraserMode NOTIFY activeToolChanged)
     Q_PROPERTY(QString currentPresetName READ currentPresetName NOTIFY currentPresetNameChanged)
 
@@ -155,6 +156,7 @@ public:
 
     QString activeTool() const { return m_activeTool; }
     QString activeSelectionToolId() const { return m_activeSelectionToolId; }
+    QString activeNativeToolId() const { return m_activeNativeToolId; }
     bool eraserMode() const;
     QString currentPresetName() const { return m_currentPresetName; }
 
@@ -231,6 +233,7 @@ public Q_SLOTS:
     void selectCropTool();
     void selectReferenceTool();
     void selectTextTool();
+    void selectNativeTool(const QString &toolId, const QString &touchToolKey);
 
     // Generic action + Export/Canvas/Adjustments
     void triggerAction(const QString &actionName);
@@ -402,6 +405,7 @@ private:
     QString m_activePopover;
     QString m_activeTool{QStringLiteral("brush")};
     QString m_activeSelectionToolId{QStringLiteral("KisToolSelectOutline")};
+    QString m_activeNativeToolId;
     QString m_currentPresetName;
     QMetaObject::Connection m_animTimeConn;
     QMetaObject::Connection m_animAddConn;

@@ -94,6 +94,52 @@ Item {
                 ToolChip { visible: touchStudio.activeTool === "transform"; active: touchStudio.toolOptionsVisible; label: "Options"; onClicked: touchStudio.toggleToolOptions() }
                 ToolChip { visible: touchStudio.activeTool === "transform"; label: "Done"; primary: true; onClicked: { touchStudio.toolOptionsVisible = false; touchStudio.selectBrush() } }
 
+                // SHAPES MODE (Infinite Painter-style 1-tap shape switcher)
+                ToolChip { visible: touchStudio.activeTool === "shape"; active: touchStudio.activeNativeToolId === "KritaShape/KisToolLine"; label: "Line"; onClicked: touchStudio.selectNativeTool("KritaShape/KisToolLine", "shape") }
+                ToolChip { visible: touchStudio.activeTool === "shape"; active: touchStudio.activeNativeToolId === "KritaShape/KisToolRectangle"; label: "Rect"; onClicked: touchStudio.selectNativeTool("KritaShape/KisToolRectangle", "shape") }
+                ToolChip { visible: touchStudio.activeTool === "shape"; active: touchStudio.activeNativeToolId === "KritaShape/KisToolEllipse"; label: "Ellipse"; onClicked: touchStudio.selectNativeTool("KritaShape/KisToolEllipse", "shape") }
+                ToolChip { visible: touchStudio.activeTool === "shape"; active: touchStudio.activeNativeToolId === "KisToolPath"; label: "Curve"; onClicked: touchStudio.selectNativeTool("KisToolPath", "shape") }
+                ToolChip { visible: touchStudio.activeTool === "shape"; active: touchStudio.activeNativeToolId === "KisToolPolygon"; label: "Polygon"; onClicked: touchStudio.selectNativeTool("KisToolPolygon", "shape") }
+                ToolChip { visible: touchStudio.activeTool === "shape"; active: touchStudio.activeNativeToolId === "KisToolPolyline"; label: "Polyline"; onClicked: touchStudio.selectNativeTool("KisToolPolyline", "shape") }
+                ToolChip { visible: touchStudio.activeTool === "shape"; active: touchStudio.toolOptionsVisible; label: "Options"; onClicked: touchStudio.toggleToolOptions() }
+                ToolChip { visible: touchStudio.activeTool === "shape"; label: "Done"; primary: true; onClicked: { touchStudio.toolOptionsVisible = false; touchStudio.selectBrush() } }
+
+                // GRADIENT MODE
+                Text {
+                    visible: touchStudio.activeTool === "gradient"
+                    text: "Gradient — Drag on canvas"
+                    color: "#D0D0DE"
+                    font.pixelSize: 12
+                    Layout.leftMargin: 4
+                    Layout.rightMargin: 4
+                }
+                ToolChip { visible: touchStudio.activeTool === "gradient"; active: touchStudio.toolOptionsVisible; label: "Gradient Options"; onClicked: touchStudio.toggleToolOptions() }
+                ToolChip { visible: touchStudio.activeTool === "gradient"; label: "Done"; primary: true; onClicked: { touchStudio.toolOptionsVisible = false; touchStudio.selectBrush() } }
+
+                // ENCLOSE & FILL MODE
+                Text {
+                    visible: touchStudio.activeTool === "enclose_fill"
+                    text: "Enclose & Fill — Lasso region"
+                    color: "#D0D0DE"
+                    font.pixelSize: 12
+                    Layout.leftMargin: 4
+                    Layout.rightMargin: 4
+                }
+                ToolChip { visible: touchStudio.activeTool === "enclose_fill"; active: touchStudio.toolOptionsVisible; label: "Fill Options"; onClicked: touchStudio.toggleToolOptions() }
+                ToolChip { visible: touchStudio.activeTool === "enclose_fill"; label: "Done"; primary: true; onClicked: { touchStudio.toolOptionsVisible = false; touchStudio.selectBrush() } }
+
+                // SMART PATCH MODE
+                Text {
+                    visible: touchStudio.activeTool === "smart_patch"
+                    text: "Smart Patch — Paint over object to remove"
+                    color: "#D0D0DE"
+                    font.pixelSize: 12
+                    Layout.leftMargin: 4
+                    Layout.rightMargin: 4
+                }
+                ToolChip { visible: touchStudio.activeTool === "smart_patch"; active: touchStudio.toolOptionsVisible; label: "Patch Options"; onClicked: touchStudio.toggleToolOptions() }
+                ToolChip { visible: touchStudio.activeTool === "smart_patch"; label: "Done"; primary: true; onClicked: { touchStudio.toolOptionsVisible = false; touchStudio.selectBrush() } }
+
                 // FILL / COLORDROP MODE
                 Text {
                     visible: touchStudio.activeTool === "fill"

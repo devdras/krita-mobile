@@ -203,29 +203,39 @@ if [[ "${SUITE}" == "all" || "${SUITE}" == "tablet" ]]; then
     tap 2355 80 1
     check_alive_and_logs "T09" "Layers +Layer & +Grp stack"
 
-    # T10: Tools Popover (Mirror H, Transform 6-mode, Adjustments, Animation Assist)
+    # T10: Infinite Painter-style Tools Popover (Create / Guides / Edit / View)
     tap 305 80 1
     snap "T10_tools_popover"
-    tap 390 355 1
+    # Guides tab -> Mirror Horizontal
+    tap 370 295 1
+    tap 220 420 1
     tap 305 80 1
     snap "T10_mirror_h"
+    # Edit tab -> Transform 6-mode
     tap 305 80 1
-    tap 710 825 2
+    tap 505 295 1
+    tap 530 420 2
     snap "T10_transform_6mode"
     tap 1800 1520 1
+    # Edit tab -> Adjustments
     tap 305 80 1
-    tap 390 930 1
+    tap 505 295 1
+    tap 220 620 1
     snap "T10_adjustments"
+    # View tab -> Animation Assist on & off
     tap 305 80 1
-    tap 390 1030 1
+    tap 640 295 1
+    tap 530 420 1
     snap "T10_animation_bar"
-    # Turn off Animation Assist & Mirror H via Tools popover (avoids bottom system gesture edge)
     tap 305 80 1
-    tap 390 1030 1
+    tap 640 295 1
+    tap 530 420 1
+    # Turn off Mirror H
     tap 305 80 1
-    tap 390 355 1
+    tap 370 295 1
+    tap 220 420 1
     tap 305 80 1
-    check_alive_and_logs "T10" "Tools Popover, Mirror, Transform, Adjustments, Animation (#10)"
+    check_alive_and_logs "T10" "Infinite Painter Tools (Create/Guides/Edit/View), Transform, Animation"
 
     # T11: Movable Dock (Left -> Tools -> Right -> Top)
     tap 160 80 1
@@ -356,23 +366,28 @@ if [[ "${SUITE}" == "all" || "${SUITE}" == "phone" ]]; then
     tap 1005 85 1
     check_alive_and_logs "P07b" "Phone shared PopoverHost switching (Tools/Layers/Color)"
 
-    # P08: Selection tool -> verify desktop SelectionActionBar is HIDDEN (#19) & Liquify fast (#20)
+    # P08: Infinite Painter Tools (Create -> Line, Edit -> Selection / Transform / Liquify)
     tap 225 85 1
-    # Tap Selection tile in Tools popover (left col, y ~ 1070)
-    tap 290 1070 1
-    # Draw lasso selection on canvas
+    # Tap Create tab (x ~ 340, y ~ 310) -> Line (top-left, x ~ 290, y ~ 460)
+    tap 340 310 1
+    tap 290 460 1
+    snap "P08_shape_context_bar"
+    # Open Tools -> Edit tab (x ~ 730, y ~ 310) -> Selection (top-left, x ~ 290, y ~ 460)
+    tap 225 85 1
+    tap 730 310 1
+    tap 290 460 1
     swipe 250 750 800 1150 350 1
     snap "P08_selection_no_desktop_bar"
-    # Open Tools -> Transform (right col, y ~ 1070) -> Liquify drag test (#20)
+    # Open Tools -> Edit tab -> Transform (top-right, x ~ 780, y ~ 460) -> Liquify drag (#20)
     tap 225 85 1
-    tap 780 1070 2
+    tap 730 310 1
+    tap 780 460 2
     snap "P08_transform_bar"
-    # Tap Liquify chip on ContextToolBar -> drag across canvas smoothly
     tap 620 2120 1
     swipe 300 900 750 1250 350 1
     snap "P08_after_liquify_drag"
     tap 445 85 1
-    check_alive_and_logs "P08" "No desktop selection bar (#19) & mobile Liquify fast drag (#20)"
+    check_alive_and_logs "P08" "Infinite Painter Tools (Shapes/Selection/Liquify) & no desktop selection bar"
 fi
 
 # ==============================================================================

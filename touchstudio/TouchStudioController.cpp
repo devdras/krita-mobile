@@ -661,7 +661,17 @@ void TouchStudioController::selectTextTool()
 {
     closePopover();
     KoToolManager::instance()->switchToolRequested(QStringLiteral("SvgTextTool"));
+    m_activeNativeToolId = QStringLiteral("SvgTextTool");
     m_activeTool = QStringLiteral("text");
+    Q_EMIT activeToolChanged();
+}
+
+void TouchStudioController::selectNativeTool(const QString &toolId, const QString &touchToolKey)
+{
+    closePopover();
+    KoToolManager::instance()->switchToolRequested(toolId);
+    m_activeNativeToolId = toolId;
+    m_activeTool = touchToolKey;
     Q_EMIT activeToolChanged();
 }
 
