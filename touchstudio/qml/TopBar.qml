@@ -89,9 +89,10 @@ Item {
             anchors.rightMargin: root.ultraCompact ? 5 : 8
             spacing: root.ultraCompact ? 2 : 4
 
-            // Drag grip: slide vertically OR drag to Left/Right edge to dock on side!
+            // Generous 28dp drag grip: slide vertically OR drag to Top/Bottom/Left/Right edge to dock!
             Item {
-                implicitWidth: root.ultraCompact ? 16 : 20
+                id: hGrip
+                implicitWidth: root.ultraCompact ? 24 : 28
                 implicitHeight: 38
                 Image {
                     anchors.centerIn: parent
@@ -101,19 +102,29 @@ Item {
                 MouseArea {
                     anchors.fill: parent
                     preventStealing: true
-                    property real startX: 0
-                    property real lastY: 0
-                    onPressed: { startX = mouse.x; lastY = mouse.y }
-                    onPositionChanged: {
+                    property real pressX: 0
+                    property real pressY: 0
+                    property real totalDx: 0
+                    property real totalDy: 0
+                    onPressed: (mouse) => {
+                        pressX = mouse.x
+                        pressY = mouse.y
+                        totalDx = 0
+                        totalDy = 0
+                    }
+                    onPositionChanged: (mouse) => {
                         if (pressed) {
-                            var dy = Math.round(mouse.y - lastY)
-                            if (Math.abs(dy) >= 2) touchStudio.moveTopBar(dy)
+                            totalDx = mouse.x - pressX
+                            var dy = Math.round(mouse.y - pressY)
+                            if (Math.abs(dy) >= 2) {
+                                totalDy += dy
+                                touchStudio.moveTopBar(dy)
+                            }
                         }
                     }
-                    onReleased: {
-                        var dx = mouse.x - startX
-                        if (dx < -70) touchStudio.dockEdge = "left"
-                        else if (dx > 70) touchStudio.dockEdge = "right"
+                    onReleased: (mouse) => {
+                        totalDx = mouse.x - pressX
+                        touchStudio.endDockDrag(Math.round(totalDx), Math.round(totalDy))
                     }
                 }
             }
@@ -237,11 +248,12 @@ Item {
                 width: parent.width
                 spacing: 4
 
-                // Drag grip: drag up -> Top Dock, drag across -> opposite Side Dock!
+                // Generous drag grip: drag to Top / Bottom / opposite Side edge!
                 Item {
+                    id: vGrip
                     Layout.alignment: Qt.AlignHCenter
-                    implicitWidth: 38
-                    implicitHeight: 22
+                    implicitWidth: 42
+                    implicitHeight: 30
                     Image {
                         anchors.centerIn: parent
                         width: 14; height: 10; sourceSize: Qt.size(28, 20)
@@ -250,17 +262,13 @@ Item {
                     MouseArea {
                         anchors.fill: parent
                         preventStealing: true
-                        property real startX: 0
-                        property real startY: 0
-                        onPressed: { startX = mouse.x; startY = mouse.y }
-                        onReleased: {
-                            var dx = mouse.x - startX
-                            var dy = mouse.y - startY
-                            if (Math.abs(dx) > 70) {
-                                touchStudio.dockEdge = (dx > 0) ? "right" : "left"
-                            } else if (dy < -40 || dy > 70) {
-                                touchStudio.dockEdge = "top"
-                            }
+                        property real pressX: 0
+                        property real pressY: 0
+                        onPressed: (mouse) => { pressX = mouse.x; pressY = mouse.y }
+                        onReleased: (mouse) => {
+                            var dx = Math.round(mouse.x - pressX)
+                            var dy = Math.round(mouse.y - pressY)
+                            touchStudio.endDockDrag(dx, dy)
                         }
                     }
                 }

@@ -35,12 +35,17 @@ Every run captures timestamped screenshots and a `REPORT.md` under `test-results
 
 ## Suite B — Phone Portrait (`1080×2410 @ 420dpi`)
 
+Every critical regression is verified with real pixel assertions via `scripts/verify-ui-pixels.py` (no superficial full-frame `cmp` false positives):
+
 | ID | Feature / Regression | Steps | Expected Result |
 | :--- | :--- | :--- | :--- |
-| `P01` | Phone Gallery & Smooth Preset Scroll (#7) | Cold boot on `1080×2410` -> swipe Quick Start Canvas row left-to-right | `ListView` + `TapHandler` scrolls smoothly revealing `4K Landscape`, `A4 Print`, `Custom...` |
-| `P02` | Menu Over Gallery (#1) | Tap top-left Menu button on Gallery | `Krita Touch` menu renders cleanly over Gallery with zero FBO/clip glitch |
-| `P03` | Phone Canvas, Stroke & Undo History (#9) | Tap `+ New` -> draw finger stroke -> open Undo History | Compact Phone TopBar fits cleanly; stroke renders; Undo History opens above pill |
-| `P04` | Phone Tools, Layers & Color Popovers (#10) | Tap `Tools`, `Layers`, `Color` on Phone TopBar | Every popover opens cleanly within phone viewport with zero clipping |
+| `P01` | Phone Gallery & Smooth Preset Scroll (#13) | Clean cold boot on `1080×2410` -> swipe Quick Start Canvas row | `preset_scrolled`: asserts interior card pixels shifted revealing `A4 Print` + `Custom...` with zero stuck blue border |
+| `P02` | Menu Over Gallery (#1) | Tap top-left Menu button on Gallery | `Krita Touch` menu renders cleanly over Gallery |
+| `P03` | Rounded Corner Cleanliness (#17) | Tap `+ New` -> inspect outer corners of `TopBar` | `clean_corners`: asserts outer bounding corners show white canvas, zero dark square widget background |
+| `P04` | Zero Drag Ghost Lines (#12) | Drag `TopBar` down and back up on blank canvas | `no_drag_artifacts`: asserts >=99% pristine white canvas with zero horizontal ghost lines |
+| `P05a`–`P05d` | 4-Edge Toolbar Drag Snap (#14) | Drag `TopBar` grip to Right -> Left -> Bottom -> Top | `dock_snapped`: asserts toolbar docks cleanly to all 4 edges |
+| `P06` | Undo Pill Drag & Gesture Clearance (#15) | Drag `BottomUndoPill` grip up-right | `undo_pill_moved`: asserts pill moves from origin to target and clears Android's bottom gesture bar |
+| `P07` / `P07b` | Phone Tools Popover & Shared Host (#16) | Draw stroke -> tap `Tools` -> switch `Layers` & `Color` | `popover_rendered`: asserts `Tools` popover renders cleanly without freezing and shared `PopoverHost` switches reliably |
 
 ## Suite C — Phone Landscape (`2410×1080 @ 420dpi`)
 

@@ -289,17 +289,39 @@ Rectangle {
                 font.bold: true
             }
 
-            // Butter-smooth horizontal scroll on phones (direct pointer-drag + momentum animation
-            // so Qt 6 QQuickWidget on Android never drops or stutters horizontal swipes),
-            // full 5-up even row on wide tablets.
+            // Single stationary MouseArea over presetViewport: butter-smooth 1:1 horizontal
+            // swipe on phones (never shifts under finger, zero competing per-card MouseAreas!)
             Item {
                 id: presetViewport
                 Layout.fillWidth: true
                 Layout.preferredHeight: root.compact ? 76 : 84
                 clip: true
 
+                readonly property var presetItems: [
+                    { title: "Screen Size", sub: "Native screen", action: "screen" },
+                    { title: "Square", sub: "2048 × 2048 • 300 DPI", w: 2048, h: 2048, dpi: 300 },
+                    { title: "4K Landscape", sub: "3840 × 2160 • 300 DPI", w: 3840, h: 2160, dpi: 300 },
+                    { title: "A4 Print", sub: "2480 × 3508 • 300 DPI", w: 2480, h: 3508, dpi: 300 },
+                    { title: "Custom...", sub: "Width / Height / BG", action: "custom" }
+                ]
+                readonly property real cardSpacing: root.compact ? 10 : 12
+                readonly property real cardWidth: root.compact
+                                                  ? 156
+                                                  : Math.max(140, (width - cardSpacing * 4) / 5)
                 property real scrollX: 0
-                readonly property real maxScrollX: Math.max(0, presetRow.implicitWidth - width)
+                onScrollXChanged: touchStudio.requestUiRepaint()
+                readonly property real contentW: presetItems.length * cardWidth + (presetItems.length - 1) * cardSpacing
+                readonly property real maxScrollX: Math.max(0, contentW - width)
+                property int pressedCardIndex: -1
+
+                function cardIndexAt(viewX) {
+                    var contentX = viewX + scrollX
+                    var stride = cardWidth + cardSpacing
+                    var idx = Math.floor(contentX / stride)
+                    if (idx < 0 || idx >= presetItems.length) return -1
+                    var within = contentX - idx * stride
+                    return within <= cardWidth ? idx : -1
+                }
 
                 NumberAnimation {
                     id: momentumAnim
@@ -313,24 +335,18 @@ Rectangle {
                     id: presetRow
                     x: -presetViewport.scrollX
                     height: parent.height
-                    spacing: root.compact ? 10 : 12
+                    spacing: presetViewport.cardSpacing
 
                     Repeater {
-                        model: [
-                            { title: "Screen Size", sub: "Native screen", action: "screen" },
-                            { title: "Square", sub: "2048 × 2048 • 300 DPI", w: 2048, h: 2048, dpi: 300 },
-                            { title: "4K Landscape", sub: "3840 × 2160 • 300 DPI", w: 3840, h: 2160, dpi: 300 },
-                            { title: "A4 Print", sub: "2480 × 3508 • 300 DPI", w: 2480, h: 3508, dpi: 300 },
-                            { title: "Custom...", sub: "Width / Height / BG", action: "custom" }
-                        ]
+                        model: presetViewport.presetItems
 
                         Rectangle {
-                            width: root.compact ? 156 : Math.max(140, (presetViewport.width - presetRow.spacing * 4) / 5)
+                            width: presetViewport.cardWidth
                             height: presetViewport.height
                             radius: 14
-                            color: (presetArea.pressed && !presetArea.didDrag) ? "#262634" : root.cardBg
+                            color: (presetViewport.pressedCardIndex === index) ? "#262634" : root.cardBg
                             border.width: 1
-                            border.color: (presetArea.pressed && !presetArea.didDrag) ? root.accent : root.cardBorder
+                            border.color: (presetViewport.pressedCardIndex === index) ? root.accent : root.cardBorder
 
                             ColumnLayout {
                                 anchors.fill: parent
@@ -353,58 +369,67 @@ Rectangle {
                                     Layout.fillWidth: true
                                 }
                             }
+                        }
+                    }
+                }
 
-                            MouseArea {
-                                id: presetArea
-                                anchors.fill: parent
-                                preventStealing: true
-                                property real pressGlobalX: 0
-                                property real startScrollX: 0
-                                property real lastGlobalX: 0
-                                property real lastVelocity: 0
-                                property bool didDrag: false
+                MouseArea {
+                    id: presetStripArea
+                    anchors.fill: parent
+                    preventStealing: true
+                    property real pressX: 0
+                    property real startScrollX: 0
+                    property real lastX: 0
+                    property real lastVelocity: 0
+                    property bool didDrag: false
 
-                                onPressed: {
-                                    momentumAnim.stop()
-                                    var pt = mapToItem(presetViewport, mouse.x, mouse.y)
-                                    pressGlobalX = pt.x
-                                    lastGlobalX = pt.x
-                                    startScrollX = presetViewport.scrollX
-                                    lastVelocity = 0
-                                    didDrag = false
-                                }
-                                onPositionChanged: {
-                                    if (!pressed || !root.compact || presetViewport.maxScrollX <= 0) return
-                                    var pt = mapToItem(presetViewport, mouse.x, mouse.y)
-                                    var totalDx = pt.x - pressGlobalX
-                                    if (!didDrag && Math.abs(totalDx) > 8) {
-                                        didDrag = true
-                                    }
-                                    if (didDrag) {
-                                        lastVelocity = pt.x - lastGlobalX
-                                        lastGlobalX = pt.x
-                                        presetViewport.scrollX = Math.max(0, Math.min(presetViewport.maxScrollX, startScrollX - totalDx))
-                                    }
-                                }
-                                onReleased: {
-                                    if (didDrag) {
-                                        if (Math.abs(lastVelocity) > 2) {
-                                            momentumAnim.to = Math.max(0, Math.min(presetViewport.maxScrollX, presetViewport.scrollX - lastVelocity * 8))
-                                            momentumAnim.start()
-                                        }
-                                        didDrag = false
-                                        return
-                                    }
-                                    if (modelData.action === "screen") {
-                                        touchStudio.createScreenSizeCanvas()
-                                    } else if (modelData.action === "custom") {
-                                        root.customModalOpen = true
-                                    } else {
-                                        touchStudio.createQuickCanvas(modelData.w, modelData.h, modelData.dpi, modelData.title)
-                                    }
-                                }
+                    onPressed: (mouse) => {
+                        momentumAnim.stop()
+                        pressX = mouse.x
+                        lastX = mouse.x
+                        startScrollX = presetViewport.scrollX
+                        lastVelocity = 0
+                        didDrag = false
+                        presetViewport.pressedCardIndex = presetViewport.cardIndexAt(mouse.x)
+                    }
+                    onPositionChanged: (mouse) => {
+                        if (!pressed) return
+                        var totalDx = mouse.x - pressX
+                        if (!didDrag && Math.abs(totalDx) > 6) {
+                            didDrag = true
+                            presetViewport.pressedCardIndex = -1
+                        }
+                        if (didDrag && presetViewport.maxScrollX > 0) {
+                            lastVelocity = mouse.x - lastX
+                            lastX = mouse.x
+                            presetViewport.scrollX = Math.max(0, Math.min(presetViewport.maxScrollX, startScrollX - totalDx))
+                        }
+                    }
+                    onReleased: (mouse) => {
+                        var tappedIdx = presetViewport.pressedCardIndex
+                        presetViewport.pressedCardIndex = -1
+                        if (didDrag) {
+                            if (Math.abs(lastVelocity) > 2 && presetViewport.maxScrollX > 0) {
+                                momentumAnim.to = Math.max(0, Math.min(presetViewport.maxScrollX, presetViewport.scrollX - lastVelocity * 8))
+                                momentumAnim.start()
+                            }
+                            didDrag = false
+                            return
+                        }
+                        if (tappedIdx >= 0 && tappedIdx < presetViewport.presetItems.length) {
+                            var item = presetViewport.presetItems[tappedIdx]
+                            if (item.action === "screen") {
+                                touchStudio.createScreenSizeCanvas()
+                            } else if (item.action === "custom") {
+                                root.customModalOpen = true
+                            } else {
+                                touchStudio.createQuickCanvas(item.w, item.h, item.dpi, item.title)
                             }
                         }
+                    }
+                    onCanceled: {
+                        presetViewport.pressedCardIndex = -1
+                        didDrag = false
                     }
                 }
             }

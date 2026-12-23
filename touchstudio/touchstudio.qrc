@@ -5,6 +5,7 @@
     <file>qml/TopBar.qml</file>
     <file>qml/SideBar.qml</file>
     <file>qml/BottomUndoPill.qml</file>
+    <file>qml/PopoverHost.qml</file>
     <file>qml/UndoHistoryPopover.qml</file>
     <file>qml/WrenchPopover.qml</file>
     <file>qml/ToolsPopover.qml</file>

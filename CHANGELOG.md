@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.7.0 — 2026-12-23
+- **Fixed Tools Popover Freeze on Mobile:** Collapsed 10 separate popover `QQuickWidget`s into a single shared `PopoverHost` (`17 -> 8` widgets/FBOs) and removed the `WA_AcceptTouchEvents` override that broke Qt 6 Android touch release (#16).
+- **Clean Rounded HUD Corners:** Applied rounded-rect `QWidget::setMask` + `WA_NoSystemBackground` + 8-bit alpha format so dark square widget backgrounds never show behind rounded panels (#17).
+- **Eliminated Menu Drag Ghost Lines:** Forced OpenGL canvas repaint behind moved overlays on every geometry update (#12).
+- **Smooth Gallery Preset Scroll:** Single stationary `MouseArea` with explicit content width plus live `QQuickWindow::afterAnimating` repaint flush so horizontal preset scrolling renders smoothly with zero stuck highlight (#13).
+- **4-Edge Toolbar Snapping (`Top` / `Bottom` / `Left` / `Right`):** Added Bottom dock support, wider drag grip, and directional drag-snap to all 4 edges (#14).
+- **Draggable Undo Pill & Android Bottom Gesture Clearance:** Fixed Undo pill 1:1 grip dragging, raised default bottom margin above Android's gesture bar, and removed bottom-edge system gesture exclusion so recent-apps swipes work normally (#15).
+- **Pixel-Verified Automated UI Tests:** Added `scripts/verify-ui-pixels.py` asserting real pixel outcomes for scroll movement, corner cleanliness, ghost lines, 4-edge dock snapping, Undo pill drag, and popover rendering (`24/24` passing).
+
 ## 0.6.0 — 2026-12-23
 - **Renamed to Krita Touch** (`krita-touch-0.6.0.apk`, launcher & UI branding).
 - **Branded Launch Splash & Zero Startup Flash:** Added dark `#111116` launch splash with centered icon and synchronous Touch Studio init so desktop UI never flashes on startup (#5, #6).

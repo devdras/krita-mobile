@@ -88,6 +88,20 @@ files_differ() {
     ! cmp -s "${f1}" "${f2}"
 }
 
+VERIFY_PY="${ROOT_DIR}/scripts/verify-ui-pixels.py"
+
+run_pixel_check() {
+    local id="$1" name="$2" check="$3"
+    shift 3
+    local out
+    if out="$(python3 "${VERIFY_PY}" "${check}" "$@" 2>&1)"; then
+        check_alive_and_logs "${id}" "${name} (${out})"
+    else
+        record_result "${id}" "${name}" "FAIL" "${out//$'\n'/ ; }"
+        return 1
+    fi
+}
+
 # Initialize report
 cat > "${REPORT}" <<EOF
 # Krita Touch UI Test Report (${STAMP})
@@ -213,30 +227,30 @@ if [[ "${SUITE}" == "all" || "${SUITE}" == "tablet" ]]; then
     tap 305 80 1
     check_alive_and_logs "T10" "Tools Popover, Mirror, Transform, Adjustments, Animation (#10)"
 
-    # T11: Movable Dock (Left -> Tools -> Right -> Top)
+    # T11: Movable Dock (Left -> Tools -> Right -> Bottom -> Top)
     tap 160 80 1
     # Prefs tab (x=555, y=400)
     tap 555 400 1
     snap "T11_menu_prefs"
-    # Tap "Left" dock button (center button in Top|Left|Right segmented bar: x=330, y=645)
-    tap 330 645 1
+    # Tap "Left" dock button in 4-way Top|Bottom|Left|Right segmented bar (x=415, y=645)
+    tap 415 645 1
     tap 80 170 1
     snap "T11_dock_left"
     # Open Tools on Left Dock (x=80, y=260)
     tap 80 260 1
     snap "T11_dock_left_tools"
     tap 80 260 1
-    # Open Menu on Left Dock (x=80, y=170) -> Right (x=660, y=645)
+    # Open Menu on Left Dock (x=80, y=170) -> Right (x=705, y=645)
     tap 80 170 1
-    tap 660 645 1
+    tap 705 645 1
     tap 2480 170 1
     snap "T11_dock_right"
-    # Switch back to Top via Menu on Right Dock
+    # Switch back to Top via Menu on Right Dock (x=1910, y=645)
     tap 2480 170 1
-    tap 1940 645 1
+    tap 1910 645 1
     tap 160 80 1
     snap "T11_dock_top_restored"
-    check_alive_and_logs "T11" "Movable Dock Top / Left / Right (#8)"
+    check_alive_and_logs "T11" "Movable Dock Top / Bottom / Left / Right (#14)"
 
     # T12: Flatten Image + Desktop UI round-trip
     tap 160 80 1
@@ -259,19 +273,16 @@ if [[ "${SUITE}" == "all" || "${SUITE}" == "phone" ]]; then
     log_step "SUITE B: Phone Portrait (1080x2410 @ 420dpi)"
     "${ADB}" shell wm size 1080x2410
     "${ADB}" shell wm density 420
-    "${ADB}" shell am force-stop "${PKG}"
+    "${ADB}" shell pm clear "${PKG}" >/dev/null
     "${ADB}" logcat -c
     "${ADB}" shell am start -n "${ACTIVITY}"
-    sleep 12
+    sleep 16
+    # P01: Smooth horizontal scroll on Quick Start Canvas presets (#13)
     snap "P01_phone_gallery_before_scroll"
-    # Swipe Quick Start Canvas presets horizontally right-to-left (smooth ListView test #7!)
-    swipe 920 660 140 660 300 1
+    swipe 920 500 120 500 400 1
     snap "P01_phone_gallery_after_scroll"
-    if files_differ "P01_phone_gallery_before_scroll" "P01_phone_gallery_after_scroll"; then
-        check_alive_and_logs "P01" "Phone Gallery smooth horizontal preset scroll (#7)"
-    else
-        record_result "P01" "Phone Gallery smooth horizontal preset scroll (#7)" "FAIL" "Preset strip did not scroll on horizontal swipe"
-    fi
+    run_pixel_check "P01" "Phone Gallery horizontal preset scroll (#13)" \
+        preset_scrolled "${OUT_DIR}/P01_phone_gallery_before_scroll.png" "${OUT_DIR}/P01_phone_gallery_after_scroll.png" || true
 
     # P02: Menu over Gallery Home
     tap 100 95 1
@@ -279,28 +290,70 @@ if [[ "${SUITE}" == "all" || "${SUITE}" == "phone" ]]; then
     tap 100 95 1
     check_alive_and_logs "P02" "Phone Menu over Gallery Home"
 
-    # P03: New Canvas + stroke + Undo History
+    # P03: New Canvas + rounded corner cleanliness (#17)
     tap 895 95 3
     snap "P03_phone_canvas_blank"
-    swipe 200 750 880 1550 350 1
-    snap "P03_phone_canvas_stroke"
-    if files_differ "P03_phone_canvas_blank" "P03_phone_canvas_stroke"; then
-        check_alive_and_logs "P03" "Phone Canvas finger stroke"
-    else
-        record_result "P03" "Phone Canvas finger stroke" "FAIL" "Phone canvas unchanged after stroke"
-    fi
+    run_pixel_check "P03" "Rounded HUD panels have zero square corner background (#17)" \
+        clean_corners "${OUT_DIR}/P03_phone_canvas_blank.png" || true
 
-    # P04: Phone Tools Popover (#10), Layers, Color Picker
-    tap 175 90 1
-    snap "P04_phone_tools_popover"
-    tap 175 90 1
-    tap 915 90 1
-    snap "P04_phone_layers_popover"
-    tap 915 90 1
-    tap 1005 90 1
-    snap "P04_phone_color_popover"
-    tap 1005 90 1
-    check_alive_and_logs "P04" "Phone Tools, Layers & Color Popovers (#10)"
+    # P04: Drag TopBar down & back up -> assert ZERO ghost artifact lines (#12)
+    # Grip on 1080x2410 @ 420dpi (dpr=2.625): x ~ 65, y ~ 85
+    swipe 65 85 65 650 400 1
+    snap "P04_topbar_moved_mid"
+    swipe 65 650 65 85 400 1
+    snap "P04_topbar_moved_back"
+    run_pixel_check "P04" "Zero artifact ghost lines after dragging TopBar (#12)" \
+        no_drag_artifacts "${OUT_DIR}/P04_topbar_moved_back.png" || true
+
+    # P05: Drag-snap TopBar to Right -> Left -> Bottom -> Top (#14)
+    swipe 65 85 960 650 450 1
+    snap "P05_dock_right"
+    run_pixel_check "P05a" "Drag-snap TopBar to Right edge (#14)" \
+        dock_snapped "${OUT_DIR}/P05_dock_right.png" right || true
+
+    # Right dock grip is top-right (x ~ 990, y ~ 75) -> drag across to Left edge
+    swipe 990 75 90 650 450 1
+    snap "P05_dock_left"
+    run_pixel_check "P05b" "Drag-snap TopBar to Left edge (#14)" \
+        dock_snapped "${OUT_DIR}/P05_dock_left.png" left || true
+
+    # Left dock grip is top-left (x ~ 90, y ~ 75) -> drag down to Bottom edge
+    swipe 90 75 540 2180 450 1
+    snap "P05_dock_bottom"
+    run_pixel_check "P05c" "Drag-snap TopBar to Bottom edge (#14)" \
+        dock_snapped "${OUT_DIR}/P05_dock_bottom.png" bottom || true
+
+    # Bottom dock grip is bottom-left (x ~ 65, y ~ 2265) -> drag up to Top edge
+    swipe 65 2265 65 85 450 1
+    snap "P05_dock_top"
+    run_pixel_check "P05d" "Drag-snap TopBar back to Top edge (#14)" \
+        dock_snapped "${OUT_DIR}/P05_dock_top.png" top || true
+
+    # P06: Grab & drag Undo Pill + bottom Android gesture bar clearance (#15)
+    snap "P06_undo_before_drag"
+    # Undo Pill grip at bottom-left above gesture bar: x ~ 75, y ~ 2280 -> drag up-right to (550, 1750)
+    swipe 75 2280 550 1750 450 1
+    snap "P06_undo_after_drag"
+    run_pixel_check "P06" "Undo Pill grip drag & Android bottom-bar clearance (#15)" \
+        undo_pill_moved "${OUT_DIR}/P06_undo_before_drag.png" "${OUT_DIR}/P06_undo_after_drag.png" || true
+
+    # P07: Finger stroke + Tools Popover real pixel render + interaction (#16)
+    swipe 200 750 880 1550 350 1
+    snap "P07_phone_before_tools"
+    # Tap Tools icon (4-squares on TopBar, x ~ 225, y ~ 85)
+    tap 225 85 1
+    snap "P07_phone_tools_popover"
+    run_pixel_check "P07" "Phone Tools Popover opens cleanly without freeze (#16)" \
+        popover_rendered "${OUT_DIR}/P07_phone_before_tools.png" "${OUT_DIR}/P07_phone_tools_popover.png" || true
+    # Close Tools, open Layers & Color to verify shared PopoverHost switches cleanly
+    tap 225 85 1
+    tap 915 85 1
+    snap "P07_phone_layers_popover"
+    tap 915 85 1
+    tap 1005 85 1
+    snap "P07_phone_color_popover"
+    tap 1005 85 1
+    check_alive_and_logs "P07b" "Phone shared PopoverHost switching (Tools/Layers/Color)"
 fi
 
 # ==============================================================================

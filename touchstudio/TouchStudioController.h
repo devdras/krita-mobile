@@ -77,7 +77,7 @@ class TouchStudioController : public QObject
     Q_PROPERTY(bool mirrorVertical READ mirrorVertical NOTIFY symmetryStateChanged)
     Q_PROPERTY(bool wrapAroundMode READ wrapAroundMode NOTIFY symmetryStateChanged)
 
-    // Draggable toolbar layout & movable dock edge ("top" | "left" | "right")
+    // Draggable toolbar layout & movable dock edge ("top" | "bottom" | "left" | "right")
     Q_PROPERTY(int sideBarOffsetX READ sideBarOffsetX NOTIFY toolbarLayoutChanged)
     Q_PROPERTY(int sideBarOffsetY READ sideBarOffsetY NOTIFY toolbarLayoutChanged)
     Q_PROPERTY(int topBarOffsetY READ topBarOffsetY NOTIFY toolbarLayoutChanged)
@@ -276,11 +276,17 @@ public Q_SLOTS:
     void addCurrentColorToPalette();
     void removeColorFromPalette(int colorIndex);
 
-    // Draggable toolbars
+    // Draggable toolbars (global-coord drag avoids jitter on moving overlays)
     void moveSideBar(int dx, int dy);
+    void beginSideBarDrag(int globalX, int globalY);
+    void dragSideBarTo(int globalX, int globalY);
     void moveTopBar(int dy);
+    void beginDockDrag(int globalX, int globalY);
+    void dragDockTo(int globalX, int globalY);
+    void endDockDrag(int globalX, int globalY);
     void snapDockFromGlobalPos(int globalX, int globalY);
     void resetToolbarLayout();
+    void requestUiRepaint() { Q_EMIT uiRepaintRequested(); }
 
     // Animation Assist
     void toggleAnimationPlayback();
@@ -352,6 +358,7 @@ Q_SIGNALS:
     void customPalettesChanged();
     void symmetryStateChanged();
     void undoHistoryChanged();
+    void uiRepaintRequested();
 
 private Q_SLOTS:
     void slotFGColorChanged(const KoColor &color);
@@ -404,6 +411,14 @@ private:
     int m_sideBarOffsetY{0};
     int m_topBarOffsetY{0};
     QString m_dockEdge{QStringLiteral("top")};
+
+    int m_sideDragStartGlobalX{0};
+    int m_sideDragStartGlobalY{0};
+    int m_sideDragStartOffX{0};
+    int m_sideDragStartOffY{0};
+    int m_dockDragStartGlobalX{0};
+    int m_dockDragStartGlobalY{0};
+    int m_dockDragStartOffY{0};
 
     QVariantList m_undoHistory;
     int m_undoIndex{0};

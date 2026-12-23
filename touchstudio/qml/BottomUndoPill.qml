@@ -24,10 +24,11 @@ Item {
             anchors.rightMargin: 6
             spacing: 4
 
-            // Drag handle to reposition anywhere
+            // Generous 32dp drag handle using global screen coords (zero jitter!)
             Item {
-                implicitWidth: 18
-                implicitHeight: 36
+                id: pillGrip
+                implicitWidth: 32
+                implicitHeight: 38
                 Image {
                     anchors.centerIn: parent
                     width: 14; height: 10; sourceSize: Qt.size(28, 20)
@@ -36,13 +37,13 @@ Item {
                 MouseArea {
                     anchors.fill: parent
                     preventStealing: true
-                    property real lastX: 0
-                    property real lastY: 0
-                    onPressed: { lastX = mouse.x; lastY = mouse.y }
-                    onPositionChanged: {
+                    property real pressX: 0
+                    property real pressY: 0
+                    onPressed: (mouse) => { pressX = mouse.x; pressY = mouse.y }
+                    onPositionChanged: (mouse) => {
                         if (pressed) {
-                            var dx = Math.round(mouse.x - lastX)
-                            var dy = Math.round(mouse.y - lastY)
+                            var dx = Math.round(mouse.x - pressX)
+                            var dy = Math.round(mouse.y - pressY)
                             if (Math.abs(dx) >= 2 || Math.abs(dy) >= 2) {
                                 touchStudio.moveSideBar(dx, dy)
                             }

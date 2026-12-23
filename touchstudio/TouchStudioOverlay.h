@@ -44,6 +44,7 @@ private:
     void hideDesktopChrome();
     void restoreDesktopChrome();
     void updateAndroidEdgeExclusion(const QRect &sidebarRect);
+    void repaintCanvasBehindOverlay();
     QWidget *activePopoverWidget() const;
 
     QPointer<KisViewManager> m_viewManager;
@@ -54,18 +55,9 @@ private:
     QPointer<KisQQuickWidget> m_modeSwitchPill;
     QPointer<KisQQuickWidget> m_topBar;
     QPointer<KisQQuickWidget> m_sideBar;
-    QPointer<KisQQuickWidget> m_wrenchPopover;
-    QPointer<KisQQuickWidget> m_toolsPopover;
-    QPointer<KisQQuickWidget> m_sizePopover;
-    QPointer<KisQQuickWidget> m_opacityPopover;
-    QPointer<KisQQuickWidget> m_adjustmentsPopover;
-    QPointer<KisQQuickWidget> m_layersPopover;
-    QPointer<KisQQuickWidget> m_brushPopover;
-    QPointer<KisQQuickWidget> m_colorPopover;
+    QPointer<KisQQuickWidget> m_popoverHost;
     QPointer<KisQQuickWidget> m_contextToolBar;
     QPointer<KisQQuickWidget> m_animationBar;
-    QPointer<KisQQuickWidget> m_radialMenu;
-    QPointer<KisQQuickWidget> m_undoHistoryPopover;
     QPointer<KisQQuickWidget> m_restorePill;
 
     bool m_inApplyState{false};

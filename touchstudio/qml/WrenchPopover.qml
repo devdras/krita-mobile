@@ -407,6 +407,7 @@ Item {
                             Repeater {
                                 model: [
                                     { id: "top", label: "Top" },
+                                    { id: "bottom", label: "Bottom" },
                                     { id: "left", label: "Left" },
                                     { id: "right", label: "Right" }
                                 ]
